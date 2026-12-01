@@ -12,6 +12,7 @@ export type SpaceChatThread = {
 	requesterType: SpaceRequesterType
 	requesterName: string
 	requesterLogoUrl?: string | null
+	interestType?: string | null
 	chatStatus: SpaceChatStatus
 	createdAt: string
 	chatAcceptedAt: string | null
@@ -76,5 +77,61 @@ export async function deleteSpaceChatMessage(
 	const { data } = await apiClient.delete<{ message: string; deleted: boolean }>(
 		`/admin/space-chats/${interestId}/messages/${messageId}`,
 	)
+	return data
+}
+
+export type SpaceDealReport = {
+	id: string
+	spaceDealId: string
+	projectName: string
+	eventDate: string
+	endDate?: string | null
+	venue: string
+	time?: string | null
+	guestCount?: string | null
+	ageRange?: string | null
+	deliverables?: any
+	videoLinks?: string[]
+	socialLinks?: string[]
+	status: string
+	revisionNote?: string | null
+	summary: string
+	proofKeys?: string[]
+	proofUrls?: string[]
+	notes?: string | null
+}
+
+export type SpaceDeal = {
+	id: string
+	spaceInterestId: string
+	collaborationType?: string | null
+	dealData?: any
+	projectName: string
+	goals?: string[] | string | null
+	venue?: string | null
+	time?: string | null
+	targetAudience?: string[] | string | null
+	startDate: string
+	endDate?: string | null
+	sponsorshipAmount: number | string
+	barterElements?: string | null
+	deliverables: string
+	otherTerms?: string | null
+	additionalNotes?: string | null
+	status: "PENDING_APPROVAL" | "CHANGES_REQUESTED" | "APPROVED"
+	changeRequestNote?: string | null
+	approvedAt?: string | null
+	report?: SpaceDealReport | null
+	createdAt: string
+	updatedAt: string
+}
+
+export async function getSpaceChatDealsArchive(interestId: string): Promise<SpaceDeal[]> {
+	const { data } = await apiClient.get<SpaceDeal[]>(`/admin/space-chats/${interestId}/deals-archive`)
+	return data
+}
+
+export async function getSpaceChatDeal(interestId: string): Promise<SpaceDeal | null> {
+	const { data } = await apiClient.get<SpaceDeal | null>(`/admin/space-chats/${interestId}/deal`)
 	return data
 }

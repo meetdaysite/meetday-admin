@@ -11,6 +11,8 @@ import { ImageLightbox } from "@/components/ui/ImageLightbox"
 import { EmojiPicker } from "@/components/ui/EmojiPicker"
 import { LinkifiedText } from "@/components/ui/linkified-text"
 import { MentionPicker, type MentionSuggestion } from "@/components/chat/MentionPicker"
+import { ChatDateDivider } from "@/components/chat/ChatDateDivider"
+import { getThreadSortTime, isSameDay, formatMessageTimestamp } from "@/lib/chat-date"
 import { getBrands } from "@/lib/api/brands"
 import { getHosts } from "@/lib/api/hosts"
 import { getSpacePartners, type SpacePartnerListItem } from "@/lib/api/space-profiles"
@@ -78,11 +80,7 @@ export default function MeetdayChatsPage() {
 		refetchInterval: THREADS_POLL_MS,
 	})
 
-	const threads = [...(threadsQuery.data ?? [])].sort((a, b) => {
-		const tA = a.lastMessageAt ? new Date(a.lastMessageAt).getTime() : 0
-		const tB = b.lastMessageAt ? new Date(b.lastMessageAt).getTime() : 0
-		return tB - tA
-	})
+	const threads = [...(threadsQuery.data ?? [])].sort((a, b) => getThreadSortTime(b) - getThreadSortTime(a))
 	const selectedThread = threads.find(t => t.id === selectedId) ?? null
 
 	// A Brand/Community picked from the "New Chat" search — opens their existing thread if one
@@ -195,7 +193,7 @@ export default function MeetdayChatsPage() {
 											<p className="text-sm font-black text-black truncate">{t.userName}</p>
 											<span className="text-[10px] font-semibold text-black/40 shrink-0">{timeAgo(t.lastMessageAt ?? t.createdAt)}</span>
 										</div>
-																<p className="text-[11px] font-semibold text-black/50 truncate mt-0.5">{(t.chatContext || t.userRole) ? `${roleLabel(t.userRole, t.chatContext)} • ` : ""}{t.userEmail}</p>
+										<p className="text-[11px] font-semibold text-black/50 truncate mt-0.5">{(t.chatContext || t.userRole) ? `${roleLabel(t.userRole, t.chatContext)} • ` : ""}{t.userEmail}</p>
 										{t.lastMessagePreview && (
 											<p className="text-[11px] text-black/60 truncate mt-1">{t.lastMessagePreview}</p>
 										)}
@@ -451,7 +449,9 @@ function MeetdayAdminChatPanel({
 				) : messages.length === 0 ? (
 					<p className="text-caption text-text-tertiary text-center m-auto">No messages yet.</p>
 				) : (
-					messages.map(m => {
+					messages.map((m, idx) => {
+						const prevMessage = idx > 0 ? messages[idx - 1] : null
+						const showDateDivider = !prevMessage || !isSameDay(prevMessage.createdAt, m.createdAt)
 						const isMeetday = m.senderType === "ADMIN" || m.senderType === "BOT"
 						const isBot = m.senderType === "BOT"
 						const isAdminOwn = m.senderType === "ADMIN"
@@ -460,147 +460,146 @@ function MeetdayAdminChatPanel({
 						const isSystemMessage = m.content?.startsWith("[System]")
 						if (isSystemMessage) {
 							return (
-								<div key={m.id} className="w-full flex justify-center my-1">
-									<span className="text-[11px] font-semibold text-text-tertiary bg-white border border-black/10 px-3 py-1 rounded-full shadow-xs">
-										{m.content.replace(/^\[System\]\s*/, "")}
-									</span>
+								<div key={m.id} className="contents">
+									{showDateDivider && <ChatDateDivider date={m.createdAt} />}
+									<div className="w-full flex justify-center my-1">
+										<span className="text-[11px] font-semibold text-text-tertiary bg-white border border-black/10 px-3 py-1 rounded-full shadow-xs">
+											{m.content.replace(/^\[System\]\s*/, "")}
+										</span>
+									</div>
 								</div>
 							)
 						}
 						const userRoleLabel = roleLabel(thread.userRole, thread.chatContext)
 						const senderLabel = isBot ? "Meetday" : isMeetday ? "Meetday • Admin" : `${thread.userName}${userRoleLabel ? ` • ${userRoleLabel}` : ""}`
 						return (
-							<div
-								key={m.id}
-								id={`msg-${m.id}`}
-								className={cn(
-									"flex flex-col max-w-[85%] sm:max-w-[75%] md:max-w-[70%] transition-all duration-300 rounded-2xl p-1.5",
-									isMeetday ? "self-end items-end" : "self-start items-start",
-									highlightedMessageId === m.id && "ring-4 ring-[#EE2C2C] bg-[#FFC940]/40 shadow-xl scale-[1.03] animate-pulse"
-								)}
-							>
-								<div className="flex items-center gap-2 mb-0.5 px-1">
-									<span className="text-[10px] font-semibold uppercase tracking-wide text-black/40 font-heading">
-										{senderLabel}
-									</span>
-									<button
-										type="button"
-										onClick={() => { setEditingMessageId(null); setReplyingTo(m) }}
-										className="text-[10px] font-bold text-black/40 hover:text-black transition-colors"
-									>
-										Reply
-									</button>
-									{isAdminOwn && m.content && !isDeleted && (
-										<button
-											type="button"
-											onClick={() => handleEditStart(m)}
-											className="text-[10px] font-bold text-black/40 hover:text-black transition-colors"
-										>
-											Edit
-										</button>
-									)}
-									{isAdminOwn && !isDeleted && (
-										<button
-											type="button"
-											onClick={() => handleDelete(m)}
-											className="text-[10px] font-bold text-black/40 hover:text-[#EE2C2C] transition-colors"
-										>
-											Delete
-										</button>
-									)}
-								</div>
+							<div key={m.id} className="contents">
+								{showDateDivider && <ChatDateDivider date={m.createdAt} />}
 								<div
+									id={`msg-${m.id}`}
 									className={cn(
-										"rounded-2xl p-2 sm:p-2.5 text-xs sm:text-body-sm break-words break-all flex flex-col shadow-xs",
-										isDeleted && "opacity-90",
-										isBot
-											? "bg-black text-white rounded-br-xs"
-											: isMeetday
-												? "bg-neutral-100 text-black rounded-br-xs"
-												: thread.userRole === "BRAND"
-													? "bg-[#EE2C2C] text-white rounded-bl-xs"
-													: thread.userRole === "SPACE_PARTNER" || thread.userRole === "SPACE"
-														? "bg-black text-white rounded-bl-xs"
-														: "bg-[#FFC940] text-black rounded-bl-xs",
+										"flex flex-col max-w-[85%] sm:max-w-[75%] md:max-w-[70%] transition-all duration-300 rounded-2xl p-1.5",
+										isMeetday ? "self-end items-end" : "self-start items-start",
+										highlightedMessageId === m.id && "ring-4 ring-[#EE2C2C] bg-[#FFC940]/40 shadow-xl scale-[1.03] animate-pulse"
 									)}
 								>
-									{m.replyTo && (
+									<div className="flex items-center gap-2 mb-0.5 px-1">
+										<span className="text-[10px] font-semibold uppercase tracking-wide text-black/40 font-heading">
+											{senderLabel}
+										</span>
 										<button
 											type="button"
-											onClick={() => handleJumpToMessage(m.replyTo!.id)}
-											className={cn(
-												"w-full text-left mb-1.5 px-3 py-2 rounded-xl transition-all cursor-pointer block border-l-4 shadow-xs",
-												isBot
-													? "bg-white/15 hover:bg-white/25 text-white border-white/70"
-													: isDarkUserBubble
-													? "bg-white/15 hover:bg-white/25 text-white border-white/80"
-													: !isMeetday && thread.userRole === "HOST"
-													? "bg-black/10 hover:bg-black/15 text-black border-black/40"
-													: "bg-white hover:bg-neutral-50 text-black border-[#EE2C2C] border border-black/10"
-											)}
-											title="Click to jump to message"
+											onClick={() => { setEditingMessageId(null); setReplyingTo(m) }}
+											className="text-[10px] font-bold text-black/40 hover:text-black transition-colors"
 										>
-											<p className={cn(
-												"text-[9px] font-black uppercase tracking-wider",
-												(isBot || isDarkUserBubble) ? "text-white/80" : "text-black/60"
-											)}>
-												↩ Replying to {m.replyTo.senderType === "BOT" ? "Meetday" : m.replyTo.senderType === "ADMIN" ? "Meetday • Admin" : thread.userName}
-											</p>
-											{m.replyTo.hasMedia && (
-												<p className={cn("text-xs font-semibold flex items-center gap-1 my-0.5", (isBot || isDarkUserBubble) ? "text-white/90" : "text-black/70")}>
-													📷 Photo
-												</p>
-											)}
-											{m.replyTo.content && (
-												<p className={cn("text-xs font-medium break-words whitespace-pre-wrap leading-relaxed mt-0.5", (isBot || isDarkUserBubble) ? "text-white/90" : "text-black/80")}>
-													{m.replyTo.content}
-												</p>
-											)}
+											Reply
 										</button>
-									)}
-									{isDeleted && (
-										<div className="flex items-center gap-1.5 text-[10px] font-bold text-red-600 bg-red-50 px-2 py-0.5 rounded-lg border border-dashed border-red-200 mb-1 w-fit">
-											<span>🗑️</span>
-											<span>This message was deleted</span>
-										</div>
-									)}
-									{m.mediaUrl && (
-										/* eslint-disable-next-line @next/next/no-img-element */
-										<img
-											src={m.mediaUrl}
-											alt="Shared image"
-											onClick={() => setViewingImage(m.mediaUrl!)}
-											className="max-w-[220px] max-h-[220px] rounded-xl border border-black/15 object-cover cursor-pointer mb-1 shadow-sm"
-										/>
-									)}
-									{m.content && (
-										<div className={cn("px-1 py-0.5", isDeleted && "opacity-80")}>
-											<LinkifiedText text={m.content} />
+										{isAdminOwn && m.content && !isDeleted && (
+											<button
+												type="button"
+												onClick={() => handleEditStart(m)}
+												className="text-[10px] font-bold text-black/40 hover:text-black transition-colors"
+											>
+												Edit
+											</button>
+										)}
+										{isAdminOwn && !isDeleted && (
+											<button
+												type="button"
+												onClick={() => handleDelete(m)}
+												className="text-[10px] font-bold text-black/40 hover:text-[#EE2C2C] transition-colors"
+											>
+												Delete
+											</button>
+										)}
+									</div>
+									<div
+										className={cn(
+											"rounded-2xl p-2 sm:p-2.5 text-xs sm:text-body-sm break-words break-all flex flex-col shadow-xs",
+											isDeleted && "opacity-90",
+											isBot
+												? "bg-black text-white rounded-br-xs"
+												: isMeetday
+													? "bg-neutral-100 text-black rounded-br-xs"
+													: thread.userRole === "BRAND"
+														? "bg-[#EE2C2C] text-white rounded-bl-xs"
+														: thread.userRole === "SPACE_PARTNER" || thread.userRole === "SPACE"
+															? "bg-black text-white rounded-bl-xs"
+															: "bg-[#FFC940] text-black rounded-bl-xs",
+										)}
+									>
+										{m.replyTo && (
+											<button
+												type="button"
+												onClick={() => handleJumpToMessage(m.replyTo!.id)}
+												className={cn(
+													"w-full text-left mb-1.5 px-3 py-2 rounded-xl transition-all cursor-pointer block border-l-4 shadow-xs",
+													isBot
+														? "bg-white/15 hover:bg-white/25 text-white border-white/70"
+														: isDarkUserBubble
+															? "bg-white/15 hover:bg-white/25 text-white border-white/80"
+															: !isMeetday && thread.userRole === "HOST"
+																? "bg-black/10 hover:bg-black/15 text-black border-black/40"
+																: "bg-white hover:bg-neutral-50 text-black border-[#EE2C2C] border border-black/10"
+												)}
+												title="Click to jump to message"
+											>
+												<p className={cn(
+													"text-[9px] font-black uppercase tracking-wider",
+													(isBot || isDarkUserBubble) ? "text-white/80" : "text-black/60"
+												)}>
+													↩ Replying to {m.replyTo.senderType === "BOT" ? "Meetday" : m.replyTo.senderType === "ADMIN" ? "Meetday • Admin" : thread.userName}
+												</p>
+												{m.replyTo.hasMedia && (
+													<p className={cn("text-xs font-semibold flex items-center gap-1 my-0.5", (isBot || isDarkUserBubble) ? "text-white/90" : "text-black/70")}>
+														📷 Photo
+													</p>
+												)}
+												{m.replyTo.content && (
+													<p className={cn("text-xs font-medium break-words whitespace-pre-wrap leading-relaxed mt-0.5", (isBot || isDarkUserBubble) ? "text-white/90" : "text-black/80")}>
+														{m.replyTo.content}
+													</p>
+												)}
+											</button>
+										)}
+										{isDeleted && (
+											<div className="flex items-center gap-1.5 text-[10px] font-bold text-red-600 bg-red-50 px-2 py-0.5 rounded-lg border border-dashed border-red-200 mb-1 w-fit">
+												<span>🗑️</span>
+												<span>This message was deleted</span>
+											</div>
+										)}
+										{m.mediaUrl && (
+											/* eslint-disable-next-line @next/next/no-img-element */
+											<img
+												src={m.mediaUrl}
+												alt="Shared image"
+												onClick={() => setViewingImage(m.mediaUrl!)}
+												className="max-w-[220px] max-h-[220px] rounded-xl border border-black/15 object-cover cursor-pointer mb-1 shadow-sm"
+											/>
+										)}
+										{m.content && (
+											<div className={cn("px-1 py-0.5", isDeleted && "opacity-80")}>
+												<LinkifiedText text={m.content} />
+											</div>
+										)}
+									</div>
+									{(m.content || m.mediaUrl) && (
+										<div className={cn("flex items-center gap-1 mt-0.5 text-[9px] font-bold text-black/40 px-1", isMeetday ? "justify-end" : "justify-start")}>
+											<span title={new Date(m.createdAt).toLocaleString()}>
+												{formatMessageTimestamp(m.createdAt)}
+											</span>
+											{m.editedAt && !isDeleted && <span>(edited)</span>}
+											{isMeetday && (() => {
+												const isRead = thread.userRole === "BRAND" ? !!m.brandReadAt : !!m.hostReadAt
+												return (
+													<span className={cn("text-[10px] leading-none font-bold", isRead ? "text-red-500 font-black" : "text-gray-400")}>
+														✓✓
+													</span>
+												)
+											})()}
 										</div>
 									)}
 								</div>
-								{(m.content || m.mediaUrl) && (
-									<div className={cn("flex items-center gap-1 mt-0.5 text-[9px] font-bold text-black/40 px-1", isMeetday ? "justify-end" : "justify-start")}>
-										<span>
-											{(() => {
-												try {
-													return new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-												} catch {
-													return ""
-												}
-											})()}
-										</span>
-										{m.editedAt && !isDeleted && <span>(edited)</span>}
-										{isMeetday && (() => {
-											const isRead = thread.userRole === "BRAND" ? !!m.brandReadAt : !!m.hostReadAt
-											return (
-												<span className={cn("text-[10px] leading-none font-bold", isRead ? "text-red-500 font-black" : "text-gray-400")}>
-													✓✓
-												</span>
-											)
-										})()}
-									</div>
-								)}
 							</div>
 						)
 					})

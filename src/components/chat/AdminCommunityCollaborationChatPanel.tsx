@@ -4,6 +4,8 @@ import { useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { ArrowLeft } from "lucide-react"
+import { ChatDateDivider } from "@/components/chat/ChatDateDivider"
+import { isSameDay, formatMessageTimestamp } from "@/lib/chat-date"
 import {
 	getCommunityCollaborationChatMessages,
 	sendCommunityCollaborationChatMessage,
@@ -39,12 +41,28 @@ export function AdminCommunityCollaborationChatPanel({ thread, onBack }: { threa
 				</div>
 			</div>
 			<div className="flex-1 space-y-2 overflow-y-auto p-4">
-				{messagesQuery.isLoading ? <p className="py-8 text-center text-sm text-black/40">Loading…</p> : messages.length === 0 ? <p className="py-8 text-center text-sm text-black/40">No messages yet.</p> : messages.map((message) => (
-					<div key={message.id} className={`max-w-[80%] rounded-xl border-2 border-black px-3 py-2 text-sm ${message.senderType === "ADMIN" ? "ml-auto bg-[#FFC940]" : "bg-white"}`}>
-						<p className="mb-1 text-[10px] font-black uppercase text-black/50">{message.senderType === "ADMIN" ? "Meetday" : message.senderType === "REQUESTER" ? thread.requesterCommunityName : thread.targetCommunityName}</p>
-						<p className="whitespace-pre-wrap break-words text-black">{message.deletedAt ? "This message was deleted" : message.content}</p>
-					</div>
-				))}
+				{messagesQuery.isLoading ? (
+					<p className="py-8 text-center text-sm text-black/40">Loading…</p>
+				) : messages.length === 0 ? (
+					<p className="py-8 text-center text-sm text-black/40">No messages yet.</p>
+				) : (
+					messages.map((message, idx) => {
+						const prevMessage = idx > 0 ? messages[idx - 1] : null
+						const showDateDivider = !prevMessage || !isSameDay(prevMessage.createdAt, message.createdAt)
+						return (
+							<div key={message.id} className="contents">
+								{showDateDivider && <ChatDateDivider date={message.createdAt} />}
+								<div className={`max-w-[80%] rounded-xl border-2 border-black px-3 py-2 text-sm ${message.senderType === "ADMIN" ? "ml-auto bg-[#FFC940]" : "bg-white"}`}>
+									<p className="mb-1 text-[10px] font-black uppercase text-black/50">{message.senderType === "ADMIN" ? "Meetday" : message.senderType === "REQUESTER" ? thread.requesterCommunityName : thread.targetCommunityName}</p>
+									<p className="whitespace-pre-wrap break-words text-black">{message.deletedAt ? "This message was deleted" : message.content}</p>
+									<span className="block text-[9px] font-bold text-black/40 mt-1" title={new Date(message.createdAt).toLocaleString()}>
+										{formatMessageTimestamp(message.createdAt)}
+									</span>
+								</div>
+							</div>
+						)
+					})
+				)}
 			</div>
 			<form onSubmit={(event) => { event.preventDefault(); if (input.trim() && !sendMutation.isPending) sendMutation.mutate() }} className="flex gap-2 border-t-[3px] border-black bg-white p-3">
 				<input value={input} onChange={(event) => setInput(event.target.value)} placeholder="Write a message…" className="min-w-0 flex-1 rounded-xl border-2 border-black px-3 py-2 text-sm outline-none" />

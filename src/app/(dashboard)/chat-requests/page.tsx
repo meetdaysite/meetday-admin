@@ -14,6 +14,7 @@ import {
 	CheckCircle2,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { getThreadSortTime } from "@/lib/chat-date"
 import PageHeader from "@/components/ui/PageHeader"
 import { Button } from "@/components/ui/Button"
 import {
@@ -26,6 +27,16 @@ import {
 	getSpaceChatMessages,
 	type SpaceChatThread,
 } from "@/lib/api/space-chats"
+import {
+	getBrandCommunityCollaborationChats,
+	getBrandCommunityCollaborationChatMessages,
+	type BrandCommunityCollaborationThread,
+} from "@/lib/api/brand-community-collaboration-chats"
+import {
+	getCommunityCollaborationChats,
+	getCommunityCollaborationChatMessages,
+	type CommunityCollaborationChatThread,
+} from "@/lib/api/community-collaboration-chats"
 import { Drawer } from "@/components/ui/drawer"
 
 const POLL_MS = 8000
@@ -53,8 +64,9 @@ function timeAgo(iso: string | null) {
 	return `${days}d ago`
 }
 
-type MainTab = "SPONSORSHIP" | "CAMPAIGN" | "SPACES"
+type MainTab = "SPONSORSHIP" | "CAMPAIGN" | "COMMUNITY" | "SPACES"
 type SpaceSubTab = "BRAND" | "COMMUNITY"
+type CommunitySubTab = "BRAND" | "COMMUNITY"
 
 function SponsorshipRequestDetailDrawer({
 	thread,
@@ -192,6 +204,272 @@ function SponsorshipRequestDetailDrawer({
 	)
 }
 
+function BrandCommunityRequestDetailDrawer({
+	thread,
+	onClose,
+}: {
+	thread: BrandCommunityCollaborationThread
+	onClose: () => void
+}) {
+	const messagesQuery = useQuery({
+		queryKey: ["admin-brand-community-messages", thread.id],
+		queryFn: () => getBrandCommunityCollaborationChatMessages(thread.id),
+	})
+	const messages = messagesQuery.data?.messages ?? []
+
+	const domain = thread.interestDomain || "SPONSORSHIP"
+	const domainLabel =
+		domain === "BRANDED_CONTENT" ? "Branded Content" : domain === "SAMPLING" ? "Sampling" : "Sponsorship"
+
+	return (
+		<Drawer
+			open={true}
+			onClose={onClose}
+			title="Brand Collaboration Request"
+			description={`Requested on ${formatDateTime(thread.createdAt)}`}
+			width="max-w-lg"
+		>
+			<div className="space-y-5 p-6 text-body-sm">
+				{/* Sender & Receiver Card */}
+				<div className="rounded-2xl border-[2px] border-neutral-200 bg-neutral-50/70 p-4 space-y-3">
+					<div className="flex items-center justify-between">
+						<span className="text-[11px] font-bold uppercase tracking-wider text-text-tertiary">
+							Connection Request
+						</span>
+						<span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 bg-amber-100/80 px-2.5 py-0.5 rounded-full border border-amber-200">
+							<Clock className="size-3" />
+							<span>Pending Acceptance</span>
+						</span>
+					</div>
+
+					<div className="flex items-center justify-between gap-3 pt-1">
+						{/* Sender (Brand) */}
+						<div className="flex items-center gap-2.5 min-w-0">
+							<div className="size-10 rounded-xl border border-neutral-200 bg-white flex items-center justify-center overflow-hidden shrink-0 shadow-2xs font-bold text-xs">
+								{thread.brandLogoUrl ? (
+									// eslint-disable-next-line @next/next/no-img-element
+									<img src={thread.brandLogoUrl} alt={thread.brandName} className="w-full h-full object-contain p-0.5 bg-white" />
+								) : (
+									(thread.brandName ?? "B").charAt(0).toUpperCase()
+								)}
+							</div>
+							<div className="min-w-0">
+								<p className="text-caption font-bold text-text-tertiary uppercase tracking-wider">
+									Brand (Sender)
+								</p>
+								<p className="font-bold text-text-primary text-body-sm truncate">{thread.brandName}</p>
+							</div>
+						</div>
+
+						{/* Direction */}
+						<div className="size-8 rounded-full bg-neutral-200/80 text-neutral-600 flex items-center justify-center shrink-0">
+							<ArrowRight className="size-4" />
+						</div>
+
+						{/* Receiver (Community) */}
+						<div className="flex items-center gap-2.5 min-w-0 justify-end text-right">
+							<div className="min-w-0">
+								<p className="text-caption font-bold text-text-tertiary uppercase tracking-wider">
+									Community (Recipient)
+								</p>
+								<p className="font-bold text-text-primary text-body-sm truncate">{thread.communityName}</p>
+							</div>
+							<div className="size-10 rounded-xl border border-neutral-200 bg-white flex items-center justify-center overflow-hidden shrink-0 shadow-2xs font-bold text-xs">
+								{thread.communityLogoUrl ? (
+									// eslint-disable-next-line @next/next/no-img-element
+									<img src={thread.communityLogoUrl} alt={thread.communityName} className="w-full h-full object-contain p-0.5 bg-white" />
+								) : (
+									(thread.communityName ?? "C").charAt(0).toUpperCase()
+								)}
+							</div>
+						</div>
+					</div>
+				</div>
+
+				{/* Category Details */}
+				<div className="rounded-xl border border-border-default bg-white p-4 space-y-1">
+					<p className="text-caption font-bold text-text-tertiary uppercase tracking-wider">
+						Collaboration Category
+					</p>
+					<div className="flex items-center gap-2">
+						<span
+							className={cn(
+								"px-2.5 py-0.5 rounded text-xs font-black uppercase tracking-wider",
+								domain === "SPONSORSHIP" && "bg-[#EE2C2C] text-white",
+								domain === "BRANDED_CONTENT" && "bg-[#7C3AED] text-white",
+								domain === "SAMPLING" && "bg-[#FFC940] text-black",
+							)}
+						>
+							{domainLabel}
+						</span>
+						<span className="text-xs text-text-secondary font-medium">Brand Collaboration</span>
+					</div>
+				</div>
+
+				{/* Initial Messages / Pitch */}
+				<div className="space-y-2">
+					<p className="text-caption font-bold text-text-tertiary uppercase tracking-wider">
+						Message History ({messages.length})
+					</p>
+					{messagesQuery.isLoading ? (
+						<p className="text-caption text-text-tertiary py-4 text-center">Loading message history…</p>
+					) : messages.length === 0 ? (
+						<div className="rounded-xl border border-border-subtle bg-neutral-50 p-4 text-center text-caption text-text-tertiary">
+							No introductory messages sent with this request.
+						</div>
+					) : (
+						<div className="space-y-2.5 max-h-60 overflow-y-auto pr-1">
+							{messages.map((m) => (
+								<div key={m.id} className="rounded-xl border border-border-default bg-white p-3 space-y-1">
+									<div className="flex items-center justify-between text-caption text-text-tertiary">
+										<span className="font-semibold text-text-primary">{m.senderType}</span>
+										<span>{formatDateTime(m.createdAt)}</span>
+									</div>
+									<p className="text-body-sm text-text-primary whitespace-pre-wrap">{m.content}</p>
+								</div>
+							))}
+						</div>
+					)}
+				</div>
+
+				{/* Info note */}
+				<div className="rounded-xl bg-blue-50 border border-blue-200/80 p-3.5 text-xs text-blue-900 flex items-start gap-2.5">
+					<CheckCircle2 className="size-4 text-blue-600 shrink-0 mt-0.5" />
+					<p>
+						Once accepted by the Community, this chat automatically transitions into <strong>Ongoing Chats</strong> under <strong>Community &gt; Brand</strong>.
+					</p>
+				</div>
+			</div>
+		</Drawer>
+	)
+}
+
+function CommunityCollabRequestDetailDrawer({
+	thread,
+	onClose,
+}: {
+	thread: CommunityCollaborationChatThread
+	onClose: () => void
+}) {
+	const messagesQuery = useQuery({
+		queryKey: ["admin-community-collab-messages", thread.id],
+		queryFn: () => getCommunityCollaborationChatMessages(thread.id),
+	})
+	const messages = messagesQuery.data?.messages ?? []
+
+	return (
+		<Drawer
+			open={true}
+			onClose={onClose}
+			title="Community Collaboration Request"
+			description={`Requested on ${formatDateTime(thread.createdAt)}`}
+			width="max-w-lg"
+		>
+			<div className="space-y-5 p-6 text-body-sm">
+				{/* Sender & Receiver Card */}
+				<div className="rounded-2xl border-[2px] border-neutral-200 bg-neutral-50/70 p-4 space-y-3">
+					<div className="flex items-center justify-between">
+						<span className="text-[11px] font-bold uppercase tracking-wider text-text-tertiary">
+							Connection Request
+						</span>
+						<span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 bg-amber-100/80 px-2.5 py-0.5 rounded-full border border-amber-200">
+							<Clock className="size-3" />
+							<span>Pending Acceptance</span>
+						</span>
+					</div>
+
+					<div className="flex items-center justify-between gap-3 pt-1">
+						{/* Sender (Community) */}
+						<div className="flex items-center gap-2.5 min-w-0">
+							<div className="size-10 rounded-xl border border-neutral-200 bg-white flex items-center justify-center overflow-hidden shrink-0 shadow-2xs font-bold text-xs">
+								{thread.requesterLogoUrl ? (
+									// eslint-disable-next-line @next/next/no-img-element
+									<img src={thread.requesterLogoUrl} alt={thread.requesterCommunityName} className="w-full h-full object-contain p-0.5 bg-white" />
+								) : (
+									(thread.requesterCommunityName ?? "C").charAt(0).toUpperCase()
+								)}
+							</div>
+							<div className="min-w-0">
+								<p className="text-caption font-bold text-text-tertiary uppercase tracking-wider">
+									Community (Sender)
+								</p>
+								<p className="font-bold text-text-primary text-body-sm truncate">{thread.requesterCommunityName}</p>
+							</div>
+						</div>
+
+						{/* Direction */}
+						<div className="size-8 rounded-full bg-neutral-200/80 text-neutral-600 flex items-center justify-center shrink-0">
+							<ArrowRight className="size-4" />
+						</div>
+
+						{/* Receiver (Community) */}
+						<div className="flex items-center gap-2.5 min-w-0 justify-end text-right">
+							<div className="min-w-0">
+								<p className="text-caption font-bold text-text-tertiary uppercase tracking-wider">
+									Community (Recipient)
+								</p>
+								<p className="font-bold text-text-primary text-body-sm truncate">{thread.targetCommunityName}</p>
+							</div>
+							<div className="size-10 rounded-xl border border-neutral-200 bg-white flex items-center justify-center overflow-hidden shrink-0 shadow-2xs font-bold text-xs">
+								{thread.targetLogoUrl ? (
+									// eslint-disable-next-line @next/next/no-img-element
+									<img src={thread.targetLogoUrl} alt={thread.targetCommunityName} className="w-full h-full object-contain p-0.5 bg-white" />
+								) : (
+									(thread.targetCommunityName ?? "C").charAt(0).toUpperCase()
+								)}
+							</div>
+						</div>
+					</div>
+				</div>
+
+				{/* Target Details */}
+				<div className="rounded-xl border border-border-default bg-white p-4 space-y-1">
+					<p className="text-caption font-bold text-text-tertiary uppercase tracking-wider">
+						Collaboration Type
+					</p>
+					<p className="text-body-md font-bold text-text-primary">
+						Community ↔ Community Partnership
+					</p>
+				</div>
+
+				{/* Initial Messages / Pitch */}
+				<div className="space-y-2">
+					<p className="text-caption font-bold text-text-tertiary uppercase tracking-wider">
+						Message History ({messages.length})
+					</p>
+					{messagesQuery.isLoading ? (
+						<p className="text-caption text-text-tertiary py-4 text-center">Loading message history…</p>
+					) : messages.length === 0 ? (
+						<div className="rounded-xl border border-border-subtle bg-neutral-50 p-4 text-center text-caption text-text-tertiary">
+							{thread.lastMessagePreview || "No introductory messages sent with this request."}
+						</div>
+					) : (
+						<div className="space-y-2.5 max-h-60 overflow-y-auto pr-1">
+							{messages.map((m) => (
+								<div key={m.id} className="rounded-xl border border-border-default bg-white p-3 space-y-1">
+									<div className="flex items-center justify-between text-caption text-text-tertiary">
+										<span className="font-semibold text-text-primary">{m.senderType}</span>
+										<span>{formatDateTime(m.createdAt)}</span>
+									</div>
+									<p className="text-body-sm text-text-primary whitespace-pre-wrap">{m.content}</p>
+								</div>
+							))}
+						</div>
+					)}
+				</div>
+
+				{/* Info note */}
+				<div className="rounded-xl bg-blue-50 border border-blue-200/80 p-3.5 text-xs text-blue-900 flex items-start gap-2.5">
+					<CheckCircle2 className="size-4 text-blue-600 shrink-0 mt-0.5" />
+					<p>
+						Once accepted by the Community, this chat automatically transitions into <strong>Ongoing Chats</strong> under <strong>Community &gt; Community</strong>.
+					</p>
+				</div>
+			</div>
+		</Drawer>
+	)
+}
+
 function SpaceRequestDetailDrawer({
 	thread,
 	onClose,
@@ -231,7 +509,8 @@ function SpaceRequestDetailDrawer({
 						<div className="flex items-center gap-2.5 min-w-0">
 							<div className="size-10 rounded-xl border border-neutral-200 bg-white flex items-center justify-center overflow-hidden shrink-0 shadow-2xs font-bold text-xs">
 								{thread.requesterLogoUrl ? (
-									<img src={thread.requesterLogoUrl} alt={thread.requesterName} className="w-full h-full object-cover" />
+									// eslint-disable-next-line @next/next/no-img-element
+									<img src={thread.requesterLogoUrl} alt={thread.requesterName} className="w-full h-full object-contain p-0.5 bg-white" />
 								) : (
 									thread.requesterName.charAt(0).toUpperCase()
 								)}
@@ -259,7 +538,8 @@ function SpaceRequestDetailDrawer({
 							</div>
 							<div className="size-10 rounded-xl border border-neutral-200 bg-white flex items-center justify-center overflow-hidden shrink-0 shadow-2xs font-bold text-xs">
 								{thread.spaceLogoUrl ? (
-									<img src={thread.spaceLogoUrl} alt={thread.spaceName} className="w-full h-full object-cover" />
+									// eslint-disable-next-line @next/next/no-img-element
+									<img src={thread.spaceLogoUrl} alt={thread.spaceName} className="w-full h-full object-contain p-0.5 bg-white" />
 								) : (
 									thread.spaceName.charAt(0).toUpperCase()
 								)}
@@ -320,13 +600,23 @@ function ChatRequestsContent() {
 	const queryClient = useQueryClient()
 	const searchParams = useSearchParams()
 	const tabParam = searchParams.get("tab")?.toUpperCase()
-	const initialTab: MainTab = tabParam === "CAMPAIGN" ? "CAMPAIGN" : tabParam === "SPACES" || tabParam === "SPACE" ? "SPACES" : "SPONSORSHIP"
+	const initialTab: MainTab =
+		tabParam === "CAMPAIGN"
+			? "CAMPAIGN"
+			: tabParam === "COMMUNITY"
+				? "COMMUNITY"
+				: tabParam === "SPACES" || tabParam === "SPACE"
+					? "SPACES"
+					: "SPONSORSHIP"
 
 	const [activeTab, setActiveTab] = useState<MainTab>(initialTab)
 	const [spaceSubTab, setSpaceSubTab] = useState<SpaceSubTab>("BRAND")
+	const [communitySubTab, setCommunitySubTab] = useState<CommunitySubTab>("BRAND")
 	const [searchQuery, setSearchQuery] = useState("")
 	const [inspectSponsorshipThread, setInspectSponsorshipThread] = useState<SponsorshipChatThread | null>(null)
 	const [inspectSpaceThread, setInspectSpaceThread] = useState<SpaceChatThread | null>(null)
+	const [inspectBrandCommunityThread, setInspectBrandCommunityThread] = useState<BrandCommunityCollaborationThread | null>(null)
+	const [inspectCommunityCollabThread, setInspectCommunityCollabThread] = useState<CommunityCollaborationChatThread | null>(null)
 
 	// Fetch all pending sponsorship/campaign requests
 	const requestsQuery = useQuery({
@@ -342,8 +632,24 @@ function ChatRequestsContent() {
 		refetchInterval: POLL_MS,
 	})
 
+	// Fetch all pending brand-community requests
+	const brandCommunityRequestsQuery = useQuery({
+		queryKey: ["admin-brand-community-chat-requests"],
+		queryFn: () => getBrandCommunityCollaborationChats("REQUESTED"),
+		refetchInterval: POLL_MS,
+	})
+
+	// Fetch all pending community-community requests
+	const communityCollabRequestsQuery = useQuery({
+		queryKey: ["admin-community-collab-chat-requests"],
+		queryFn: () => getCommunityCollaborationChats("REQUESTED"),
+		refetchInterval: POLL_MS,
+	})
+
 	const allSponsorshipRequests = requestsQuery.data ?? []
 	const allSpaceRequests = spaceRequestsQuery.data ?? []
+	const allBrandCommunityRequests = brandCommunityRequestsQuery.data ?? []
+	const allCommunityCollabRequests = communityCollabRequestsQuery.data ?? []
 
 	// Counts
 	const sponsorshipCount = allSponsorshipRequests.filter(
@@ -358,6 +664,10 @@ function ChatRequestsContent() {
 	const spacesBrandCount = allSpaceRequests.filter((t) => t.requesterType === "BRAND").length
 	const spacesCommunityCount = allSpaceRequests.filter((t) => t.requesterType === "COMMUNITY").length
 
+	const communityBrandCount = allBrandCommunityRequests.length
+	const communityCollabCount = allCommunityCollabRequests.length
+	const communityTotalCount = communityBrandCount + communityCollabCount
+
 	// Categorize into Sponsorships vs Campaigns
 	const tabSponsorshipRequests = useMemo(() => {
 		return allSponsorshipRequests.filter((t) => {
@@ -368,19 +678,21 @@ function ChatRequestsContent() {
 
 	// Filter sponsorship by search query
 	const filteredSponsorshipRequests = useMemo(() => {
-		return tabSponsorshipRequests.filter((t) => {
-			if (!searchQuery.trim()) return true
-			const q = searchQuery.toLowerCase()
-			return (
-				t.brandName?.toLowerCase().includes(q) ||
-				t.communityName?.toLowerCase().includes(q) ||
-				(t.senderName && t.senderName.toLowerCase().includes(q)) ||
-				(t.receiverName && t.receiverName.toLowerCase().includes(q)) ||
-				(t.proposalName && t.proposalName.toLowerCase().includes(q)) ||
-				(t.campaignName && t.campaignName.toLowerCase().includes(q)) ||
-				(t.targetName && t.targetName.toLowerCase().includes(q))
-			)
-		})
+		return tabSponsorshipRequests
+			.filter((t) => {
+				if (!searchQuery.trim()) return true
+				const q = searchQuery.toLowerCase()
+				return (
+					t.brandName?.toLowerCase().includes(q) ||
+					t.communityName?.toLowerCase().includes(q) ||
+					(t.senderName && t.senderName.toLowerCase().includes(q)) ||
+					(t.receiverName && t.receiverName.toLowerCase().includes(q)) ||
+					(t.proposalName && t.proposalName.toLowerCase().includes(q)) ||
+					(t.campaignName && t.campaignName.toLowerCase().includes(q)) ||
+					(t.targetName && t.targetName.toLowerCase().includes(q))
+				)
+			})
+			.sort((a, b) => getThreadSortTime(b) - getThreadSortTime(a))
 	}, [tabSponsorshipRequests, searchQuery])
 
 	// Filter space by sub-tab and search query
@@ -392,7 +704,44 @@ function ChatRequestsContent() {
 				const q = searchQuery.toLowerCase()
 				return t.spaceName?.toLowerCase().includes(q) || t.requesterName?.toLowerCase().includes(q)
 			})
+			.sort((a, b) => getThreadSortTime(b) - getThreadSortTime(a))
 	}, [allSpaceRequests, spaceSubTab, searchQuery])
+
+	// Filter brand-community requests by search query
+	const filteredBrandCommunityRequests = useMemo(() => {
+		return allBrandCommunityRequests
+			.filter((t) => {
+				if (!searchQuery.trim()) return true
+				const q = searchQuery.toLowerCase()
+				return (
+					t.brandName?.toLowerCase().includes(q) ||
+					t.communityName?.toLowerCase().includes(q) ||
+					t.interestDomain?.toLowerCase().includes(q)
+				)
+			})
+			.sort((a, b) => getThreadSortTime(b) - getThreadSortTime(a))
+	}, [allBrandCommunityRequests, searchQuery])
+
+	// Filter community-community requests by search query
+	const filteredCommunityCollabRequests = useMemo(() => {
+		return allCommunityCollabRequests
+			.filter((t) => {
+				if (!searchQuery.trim()) return true
+				const q = searchQuery.toLowerCase()
+				return (
+					t.requesterCommunityName?.toLowerCase().includes(q) ||
+					t.targetCommunityName?.toLowerCase().includes(q) ||
+					t.lastMessagePreview?.toLowerCase().includes(q)
+				)
+			})
+			.sort((a, b) => getThreadSortTime(b) - getThreadSortTime(a))
+	}, [allCommunityCollabRequests, searchQuery])
+
+	const isAnyFetching =
+		requestsQuery.isFetching ||
+		spaceRequestsQuery.isFetching ||
+		brandCommunityRequestsQuery.isFetching ||
+		communityCollabRequestsQuery.isFetching
 
 	return (
 		<div className="p-6 space-y-5 max-w-7xl mx-auto w-full">
@@ -411,9 +760,11 @@ function ChatRequestsContent() {
 						onClick={() => {
 							queryClient.invalidateQueries({ queryKey: ["admin-sponsorship-chat-requests"] })
 							queryClient.invalidateQueries({ queryKey: ["admin-space-chat-requests"] })
+							queryClient.invalidateQueries({ queryKey: ["admin-brand-community-chat-requests"] })
+							queryClient.invalidateQueries({ queryKey: ["admin-community-collab-chat-requests"] })
 						}}
-						disabled={requestsQuery.isFetching || spaceRequestsQuery.isFetching}
-						leftIcon={<RotateCw className={cn("size-3.5", (requestsQuery.isFetching || spaceRequestsQuery.isFetching) && "animate-spin")} />}
+						disabled={isAnyFetching}
+						leftIcon={<RotateCw className={cn("size-3.5", isAnyFetching && "animate-spin")} />}
 					>
 						Refresh
 					</Button>
@@ -422,14 +773,15 @@ function ChatRequestsContent() {
 
 			{/* Main Card Container */}
 			<div className="border border-border-default rounded-action overflow-hidden bg-surface-card w-full">
-				{/* 3 Main Tabs & Search Toolbar */}
+				{/* Main Tabs & Search Toolbar */}
 				<div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between border-b border-border-default bg-neutral-50/60 px-4 py-2.5 gap-3 w-full">
-					{/* 3 Main Tabs: Sponsorships, Campaigns, Hubs */}
+					{/* Main Tabs: Sponsorships, Campaigns, Community, Hubs */}
 					<div className="flex items-center gap-1.5 flex-wrap">
 						{(
 							[
 								{ key: "SPONSORSHIP", label: "Sponsorships", count: sponsorshipCount },
 								{ key: "CAMPAIGN", label: "Campaigns", count: campaignCount },
+								{ key: "COMMUNITY", label: "Community", count: communityTotalCount },
 								{ key: "SPACES", label: "Hubs", count: spacesCount },
 							] as const
 						).map((tab) => {
@@ -465,11 +817,13 @@ function ChatRequestsContent() {
 							value={searchQuery}
 							onChange={(e) => setSearchQuery(e.target.value)}
 							placeholder={
-								activeTab === "SPACES"
-									? `Search ${spaceSubTab === "BRAND" ? "brand" : "community"} hub requests…`
-									: activeTab === "SPONSORSHIP"
-									? "Search sender, proposal…"
-									: "Search applicant, campaign…"
+								activeTab === "COMMUNITY"
+									? `Search ${communitySubTab === "BRAND" ? "brand" : "community"} collaboration requests…`
+									: activeTab === "SPACES"
+										? `Search ${spaceSubTab === "BRAND" ? "brand" : "community"} hub requests…`
+										: activeTab === "SPONSORSHIP"
+											? "Search sender, proposal…"
+											: "Search applicant, campaign…"
 							}
 							className="pl-8 pr-7 py-1 text-xs rounded-md border border-border-default bg-white text-text-primary placeholder:text-text-muted focus:outline-none focus:border-border-focused w-full sm:w-64"
 						/>
@@ -483,6 +837,40 @@ function ChatRequestsContent() {
 						)}
 					</div>
 				</div>
+
+				{/* Community Sub-tabs (Brand / Community) */}
+				{activeTab === "COMMUNITY" && (
+					<div className="flex items-center gap-2 border-b border-border-default bg-neutral-100/60 px-4 py-2">
+						{(
+							[
+								{ key: "BRAND", label: "Brand", count: communityBrandCount },
+								{ key: "COMMUNITY", label: "Community", count: communityCollabCount },
+							] as const
+						).map((sub) => {
+							const isSubActive = communitySubTab === sub.key
+							return (
+								<button
+									key={sub.key}
+									onClick={() => setCommunitySubTab(sub.key)}
+									className={cn(
+										"inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer",
+										isSubActive
+											? "bg-black text-white shadow-xs"
+											: "bg-white text-neutral-600 hover:text-black border border-neutral-200",
+									)}
+								>
+									<span>{sub.label}</span>
+									<span className={cn(
+										"px-1.5 py-0.2 rounded-full text-[9px] font-black",
+										isSubActive ? "bg-[#FFC940] text-black" : "bg-neutral-100 text-neutral-600",
+									)}>
+										{sub.count}
+									</span>
+								</button>
+							)
+						})}
+					</div>
+				)}
 
 				{/* Hubs Sub-tabs (Brand / Community) */}
 				{activeTab === "SPACES" && (
@@ -520,7 +908,264 @@ function ChatRequestsContent() {
 
 				{/* Table / List View */}
 				<div className="overflow-x-auto w-full">
-					{activeTab === "SPACES" ? (
+					{activeTab === "COMMUNITY" ? (
+						communitySubTab === "BRAND" ? (
+							<table className="w-full min-w-full text-left table-auto">
+								<thead>
+									<tr className="border-b border-border-default text-caption text-text-tertiary bg-neutral-50/40">
+										<th className="px-4 py-2.5 font-semibold min-w-[200px]">Sent By (Brand)</th>
+										<th className="px-4 py-2.5 font-semibold min-w-[200px]">Sent To (Community)</th>
+										<th className="px-4 py-2.5 font-semibold min-w-[200px]">Collaboration Category</th>
+										<th className="px-4 py-2.5 font-semibold min-w-[140px]">Date &amp; Time</th>
+										<th className="px-4 py-2.5 font-semibold min-w-[140px]">Status</th>
+										<th className="px-4 py-2.5 font-semibold min-w-[100px] text-right">Action</th>
+									</tr>
+								</thead>
+								<tbody className="divide-y divide-border-subtle">
+									{brandCommunityRequestsQuery.isLoading ? (
+										<tr>
+											<td colSpan={6} className="text-center py-12 text-caption text-text-tertiary">
+												Loading brand collaboration requests…
+											</td>
+										</tr>
+									) : filteredBrandCommunityRequests.length === 0 ? (
+										<tr>
+											<td colSpan={6} className="text-center py-12 text-caption text-text-tertiary">
+												<div className="flex flex-col items-center justify-center gap-1.5">
+													<Inbox className="size-8 text-neutral-300" />
+													<p className="font-semibold text-text-secondary text-xs">
+														{searchQuery
+															? "No collaboration requests match your search."
+															: "No pending brand collaboration requests."}
+													</p>
+													<p className="text-[11px] text-text-tertiary">
+														Inbound collaboration requests from brands to communities will appear here.
+													</p>
+												</div>
+											</td>
+										</tr>
+									) : (
+										filteredBrandCommunityRequests.map((row) => {
+											const domain = row.interestDomain || "SPONSORSHIP"
+											const domainLabel =
+												domain === "BRANDED_CONTENT" ? "Branded Content" : domain === "SAMPLING" ? "Sampling" : "Sponsorship"
+
+											return (
+												<tr key={row.id} className="hover:bg-neutral-50/70 transition-colors group">
+													{/* Sent By */}
+													<td className="px-4 py-3 text-xs">
+														<div className="flex items-center gap-2.5">
+															<div className="size-9 rounded-xl border border-neutral-200 bg-white flex items-center justify-center overflow-hidden shrink-0 shadow-2xs font-bold text-xs text-text-secondary">
+																{row.brandLogoUrl ? (
+																	// eslint-disable-next-line @next/next/no-img-element
+																	<img src={row.brandLogoUrl} alt={row.brandName} className="w-full h-full object-contain p-0.5 bg-white" />
+																) : (
+																	(row.brandName ?? "B").charAt(0).toUpperCase()
+																)}
+															</div>
+															<div className="min-w-0">
+																<p className="font-semibold text-text-primary truncate">{row.brandName}</p>
+																<span className="inline-block text-[10px] font-medium px-1.5 py-0.2 rounded bg-neutral-100 text-text-secondary">
+																	Brand
+																</span>
+															</div>
+														</div>
+													</td>
+
+													{/* Sent To */}
+													<td className="px-4 py-3 text-xs">
+														<div className="flex items-center gap-2.5">
+															<div className="size-9 rounded-xl border border-neutral-200 bg-white flex items-center justify-center overflow-hidden shrink-0 shadow-2xs font-bold text-xs text-text-secondary">
+																{row.communityLogoUrl ? (
+																	// eslint-disable-next-line @next/next/no-img-element
+																	<img src={row.communityLogoUrl} alt={row.communityName} className="w-full h-full object-contain p-0.5 bg-white" />
+																) : (
+																	(row.communityName ?? "C").charAt(0).toUpperCase()
+																)}
+															</div>
+															<div className="min-w-0">
+																<p className="font-semibold text-text-primary truncate">{row.communityName}</p>
+																<span className="inline-block text-[10px] font-medium px-1.5 py-0.2 rounded bg-[#FFC940]/40 text-black font-semibold">
+																	Community
+																</span>
+															</div>
+														</div>
+													</td>
+
+													{/* Target Category */}
+													<td className="px-4 py-3 text-xs max-w-[240px]">
+														<div className="flex items-center gap-1.5">
+															<span
+																className={cn(
+																	"px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider",
+																	domain === "SPONSORSHIP" && "bg-[#EE2C2C] text-white",
+																	domain === "BRANDED_CONTENT" && "bg-[#7C3AED] text-white",
+																	domain === "SAMPLING" && "bg-[#FFC940] text-black",
+																)}
+															>
+																{domainLabel}
+															</span>
+														</div>
+														<p className="text-[11px] text-text-tertiary mt-0.5">
+															Brand Collaboration
+														</p>
+													</td>
+
+													{/* Timestamp */}
+													<td className="px-4 py-3 text-xs">
+														<div className="flex flex-col">
+															<span className="font-medium text-text-primary">{formatDateTime(row.createdAt)}</span>
+															<span className="text-[11px] text-text-tertiary">{timeAgo(row.createdAt)}</span>
+														</div>
+													</td>
+
+													{/* Status */}
+													<td className="px-4 py-3 text-xs">
+														<span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200/80">
+															<Clock className="size-3 shrink-0" />
+															<span>Awaiting Accept</span>
+														</span>
+													</td>
+
+													{/* Action */}
+													<td className="px-4 py-3 text-right whitespace-nowrap">
+														<button
+															type="button"
+															onClick={() => setInspectBrandCommunityThread(row)}
+															className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md text-text-primary bg-white hover:bg-neutral-100 border border-border-default transition-colors shadow-2xs cursor-pointer"
+														>
+															<Eye className="size-3.5 text-text-secondary" />
+															<span>View Details</span>
+														</button>
+													</td>
+												</tr>
+											)
+										})
+									)}
+								</tbody>
+							</table>
+						) : (
+							<table className="w-full min-w-full text-left table-auto">
+								<thead>
+									<tr className="border-b border-border-default text-caption text-text-tertiary bg-neutral-50/40">
+										<th className="px-4 py-2.5 font-semibold min-w-[200px]">Sent By (Requester)</th>
+										<th className="px-4 py-2.5 font-semibold min-w-[200px]">Sent To (Recipient)</th>
+										<th className="px-4 py-2.5 font-semibold min-w-[200px]">Collaboration Type</th>
+										<th className="px-4 py-2.5 font-semibold min-w-[140px]">Date &amp; Time</th>
+										<th className="px-4 py-2.5 font-semibold min-w-[140px]">Status</th>
+										<th className="px-4 py-2.5 font-semibold min-w-[100px] text-right">Action</th>
+									</tr>
+								</thead>
+								<tbody className="divide-y divide-border-subtle">
+									{communityCollabRequestsQuery.isLoading ? (
+										<tr>
+											<td colSpan={6} className="text-center py-12 text-caption text-text-tertiary">
+												Loading community collaboration requests…
+											</td>
+										</tr>
+									) : filteredCommunityCollabRequests.length === 0 ? (
+										<tr>
+											<td colSpan={6} className="text-center py-12 text-caption text-text-tertiary">
+												<div className="flex flex-col items-center justify-center gap-1.5">
+													<Inbox className="size-8 text-neutral-300" />
+													<p className="font-semibold text-text-secondary text-xs">
+														{searchQuery
+															? "No collaboration requests match your search."
+															: "No pending community collaboration requests."}
+													</p>
+													<p className="text-[11px] text-text-tertiary">
+														Inbound collaboration requests between communities will appear here.
+													</p>
+												</div>
+											</td>
+										</tr>
+									) : (
+										filteredCommunityCollabRequests.map((row) => (
+											<tr key={row.id} className="hover:bg-neutral-50/70 transition-colors group">
+												{/* Sent By */}
+												<td className="px-4 py-3 text-xs">
+													<div className="flex items-center gap-2.5">
+														<div className="size-9 rounded-xl border border-neutral-200 bg-white flex items-center justify-center overflow-hidden shrink-0 shadow-2xs font-bold text-xs text-text-secondary">
+															{row.requesterLogoUrl ? (
+																// eslint-disable-next-line @next/next/no-img-element
+																<img src={row.requesterLogoUrl} alt={row.requesterCommunityName} className="w-full h-full object-contain p-0.5 bg-white" />
+															) : (
+																(row.requesterCommunityName ?? "C").charAt(0).toUpperCase()
+															)}
+														</div>
+														<div className="min-w-0">
+															<p className="font-semibold text-text-primary truncate">{row.requesterCommunityName}</p>
+															<span className="inline-block text-[10px] font-medium px-1.5 py-0.2 rounded bg-neutral-100 text-text-secondary">
+																Community
+															</span>
+														</div>
+													</div>
+												</td>
+
+												{/* Sent To */}
+												<td className="px-4 py-3 text-xs">
+													<div className="flex items-center gap-2.5">
+														<div className="size-9 rounded-xl border border-neutral-200 bg-white flex items-center justify-center overflow-hidden shrink-0 shadow-2xs font-bold text-xs text-text-secondary">
+															{row.targetLogoUrl ? (
+																// eslint-disable-next-line @next/next/no-img-element
+																<img src={row.targetLogoUrl} alt={row.targetCommunityName} className="w-full h-full object-contain p-0.5 bg-white" />
+															) : (
+																(row.targetCommunityName ?? "C").charAt(0).toUpperCase()
+															)}
+														</div>
+														<div className="min-w-0">
+															<p className="font-semibold text-text-primary truncate">{row.targetCommunityName}</p>
+															<span className="inline-block text-[10px] font-medium px-1.5 py-0.2 rounded bg-[#FFC940]/40 text-black font-semibold">
+																Community
+															</span>
+														</div>
+													</div>
+												</td>
+
+												{/* Collaboration Type */}
+												<td className="px-4 py-3 text-xs max-w-[240px]">
+													<p className="font-semibold text-text-primary truncate">
+														Community Partnership
+													</p>
+													<p className="text-[11px] text-text-tertiary">
+														Cross-Community Collaboration
+													</p>
+												</td>
+
+												{/* Timestamp */}
+												<td className="px-4 py-3 text-xs">
+													<div className="flex flex-col">
+														<span className="font-medium text-text-primary">{formatDateTime(row.createdAt)}</span>
+														<span className="text-[11px] text-text-tertiary">{timeAgo(row.createdAt)}</span>
+													</div>
+												</td>
+
+												{/* Status */}
+												<td className="px-4 py-3 text-xs">
+													<span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200/80">
+														<Clock className="size-3 shrink-0" />
+														<span>Awaiting Accept</span>
+													</span>
+												</td>
+
+												{/* Action */}
+												<td className="px-4 py-3 text-right whitespace-nowrap">
+													<button
+														type="button"
+														onClick={() => setInspectCommunityCollabThread(row)}
+														className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md text-text-primary bg-white hover:bg-neutral-100 border border-border-default transition-colors shadow-2xs cursor-pointer"
+													>
+														<Eye className="size-3.5 text-text-secondary" />
+														<span>View Details</span>
+													</button>
+												</td>
+											</tr>
+										))
+									)}
+								</tbody>
+							</table>
+						)
+					) : activeTab === "SPACES" ? (
 						<table className="w-full min-w-full text-left table-auto">
 							<thead>
 								<tr className="border-b border-border-default text-caption text-text-tertiary bg-neutral-50/40">
@@ -547,7 +1192,7 @@ function ChatRequestsContent() {
 												<p className="font-semibold text-text-secondary text-xs">
 													{searchQuery
 														? "No space requests match your search."
-																			: `No pending ${spaceSubTab === "BRAND" ? "brand" : "community"} hub requests.`}
+														: `No pending ${spaceSubTab === "BRAND" ? "brand" : "community"} hub requests.`}
 												</p>
 												<p className="text-[11px] text-text-tertiary">
 													Inbound connection requests from {spaceSubTab === "BRAND" ? "brands" : "communities"} to Community Hubs will appear here.
@@ -563,7 +1208,8 @@ function ChatRequestsContent() {
 												<div className="flex items-center gap-2.5">
 													<div className="size-9 rounded-xl border border-neutral-200 bg-white flex items-center justify-center overflow-hidden shrink-0 shadow-2xs font-bold text-xs text-text-secondary">
 														{row.requesterLogoUrl ? (
-															<img src={row.requesterLogoUrl} alt={row.requesterName} className="w-full h-full object-cover" />
+															// eslint-disable-next-line @next/next/no-img-element
+															<img src={row.requesterLogoUrl} alt={row.requesterName} className="w-full h-full object-contain p-0.5 bg-white" />
 														) : (
 															row.requesterName.charAt(0).toUpperCase()
 														)}
@@ -582,7 +1228,8 @@ function ChatRequestsContent() {
 												<div className="flex items-center gap-2.5">
 													<div className="size-9 rounded-xl border border-neutral-200 bg-white flex items-center justify-center overflow-hidden shrink-0 shadow-2xs font-bold text-xs text-text-secondary">
 														{row.spaceLogoUrl ? (
-															<img src={row.spaceLogoUrl} alt={row.spaceName} className="w-full h-full object-cover" />
+															// eslint-disable-next-line @next/next/no-img-element
+															<img src={row.spaceLogoUrl} alt={row.spaceName} className="w-full h-full object-contain p-0.5 bg-white" />
 														) : (
 															row.spaceName.charAt(0).toUpperCase()
 														)}
@@ -696,7 +1343,8 @@ function ChatRequestsContent() {
 													<div className="flex items-center gap-2.5">
 														<div className="size-9 rounded-xl border border-neutral-200 bg-white flex items-center justify-center overflow-hidden shrink-0 shadow-2xs font-bold text-xs text-text-secondary">
 															{senderLogoUrl ? (
-																<img src={senderLogoUrl} alt={senderName ?? "Sender"} className="w-full h-full object-cover" />
+																// eslint-disable-next-line @next/next/no-img-element
+																<img src={senderLogoUrl} alt={senderName ?? "Sender"} className="w-full h-full object-contain p-0.5 bg-white" />
 															) : (
 																(senderName ?? "S").charAt(0).toUpperCase()
 															)}
@@ -715,7 +1363,8 @@ function ChatRequestsContent() {
 													<div className="flex items-center gap-2.5">
 														<div className="size-9 rounded-xl border border-neutral-200 bg-white flex items-center justify-center overflow-hidden shrink-0 shadow-2xs font-bold text-xs text-text-secondary">
 															{receiverLogoUrl ? (
-																<img src={receiverLogoUrl} alt={receiverName ?? "Receiver"} className="w-full h-full object-cover" />
+																// eslint-disable-next-line @next/next/no-img-element
+																<img src={receiverLogoUrl} alt={receiverName ?? "Receiver"} className="w-full h-full object-contain p-0.5 bg-white" />
 															) : (
 																(receiverName ?? "R").charAt(0).toUpperCase()
 															)}
@@ -775,6 +1424,22 @@ function ChatRequestsContent() {
 					)}
 				</div>
 			</div>
+
+			{/* Detail Drawer for Brand-Community Requests */}
+			{inspectBrandCommunityThread && (
+				<BrandCommunityRequestDetailDrawer
+					thread={inspectBrandCommunityThread}
+					onClose={() => setInspectBrandCommunityThread(null)}
+				/>
+			)}
+
+			{/* Detail Drawer for Community-Community Requests */}
+			{inspectCommunityCollabThread && (
+				<CommunityCollabRequestDetailDrawer
+					thread={inspectCommunityCollabThread}
+					onClose={() => setInspectCommunityCollabThread(null)}
+				/>
+			)}
 
 			{/* Detail Drawer for Sponsorship / Campaign */}
 			{inspectSponsorshipThread && (
