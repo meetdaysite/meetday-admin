@@ -25,6 +25,8 @@ export type SponsorshipDealPayment = {
 	approvedAt: string | null
 }
 
+const EXCLUDED_DUMMY_COMMUNITIES = new Set(["dummy community"])
+
 export async function getSponsorshipDealPayments(): Promise<SponsorshipDealPayment[]> {
 	const [sponsorshipRes, campaignRes] = await Promise.all([
 		apiClient.get<SponsorshipDealPayment[]>("/admin/sponsorship-deals", {
@@ -35,7 +37,9 @@ export async function getSponsorshipDealPayments(): Promise<SponsorshipDealPayme
 		}).then((res) => (res.data || []).map((d) => ({ ...d, dealType: "CAMPAIGN" as const }))).catch(() => []),
 	])
 
-	const combined = [...sponsorshipRes, ...campaignRes]
+	const combined = [...sponsorshipRes, ...campaignRes].filter(
+		(d) => !EXCLUDED_DUMMY_COMMUNITIES.has((d.communityName || "").trim().toLowerCase()),
+	)
 	return combined.sort((a, b) => {
 		const timeA = new Date(a.approvedAt || 0).getTime()
 		const timeB = new Date(b.approvedAt || 0).getTime()
