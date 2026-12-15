@@ -8,6 +8,8 @@ export interface PlaceFields {
 	fullAddress: string
 	venueName: string
 	city: string
+	latitude?: number
+	longitude?: number
 }
 
 interface VenueAutocompleteInputProps {
@@ -167,7 +169,7 @@ export function VenueAutocompleteInput({
 
 		const place = suggestion.prediction.toPlace()
 		await place.fetchFields({
-			fields: ["addressComponents", "displayName", "formattedAddress"],
+			fields: ["addressComponents", "displayName", "formattedAddress", "location"],
 		})
 
 		sessionTokenRef.current = null
@@ -175,6 +177,8 @@ export function VenueAutocompleteInput({
 			fullAddress: place.formattedAddress ?? suggestion.label,
 			venueName: place.displayName ?? suggestion.mainText,
 			city: cityFromComponents(place.addressComponents),
+			latitude: place.location?.lat(),
+			longitude: place.location?.lng(),
 		})
 	}
 

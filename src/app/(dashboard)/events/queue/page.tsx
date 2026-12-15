@@ -1,11 +1,11 @@
-﻿﻿"use client"
+"use client"
 
 import { EventReviewDrawer, type EventAction } from "@/components/events/event-review-drawer"
 import { DataView } from "@/components/ui/data-view"
 import PageHeader from "@/components/ui/PageHeader"
 import { PermissionGuard } from "@/components/ui/permission-guard"
 import { SearchInput } from "@/components/ui/search-input"
-import { approveEvent, getPendingEvents, rejectEvent } from "@/lib/api/events"
+import { approveEvent, forceCancelEvent, getPendingEvents, rejectEvent } from "@/lib/api/events"
 import { formatDate, getDaysSince } from "@/lib/formatters"
 import { AgeDateCell, ChipCell, DateCell, TwoLineCell } from "@/components/ui/table-cells"
 import { usePermission } from "@/lib/hooks/use-permission"
@@ -75,8 +75,8 @@ export default function EventQueuePage() {
 		return events.filter(
 			e =>
 				e.title.toLowerCase().includes(q) ||
-				e.hostProfile.displayName.toLowerCase().includes(q) ||
-				e.hostProfile.user.email.toLowerCase().includes(q),
+				(e.hostProfile?.displayName ?? "").toLowerCase().includes(q) ||
+				(e.hostProfile?.user?.email ?? "").toLowerCase().includes(q),
 		)
 	}, [events, search])
 
@@ -89,10 +89,12 @@ export default function EventQueuePage() {
 		try {
 			if (action === "approve") await approveEvent(eventId)
 			else if (action === "reject") await rejectEvent(eventId, message!)
+			else if (action === "forceCancel") await forceCancelEvent(eventId, message!)
 
 			const labels: Record<EventAction, string> = {
 				approve: "Event approved",
 				reject: "Event rejected",
+				forceCancel: "Event cancelled",
 			}
 			toast.success(labels[action])
 			fetchEvents()
@@ -129,13 +131,16 @@ export default function EventQueuePage() {
 				id: "event",
 				header: "Event",
 				cell: ({ row }) => (
-					<TwoLineCell primary={row.original.title} secondary={row.original.hostProfile.displayName} />
+					<TwoLineCell
+						primary={row.original.title}
+						secondary={row.original.hostProfile?.displayName ?? "MeetDay"}
+					/>
 				),
 			},
 			{
 				id: "type",
 				header: "Type",
-				cell: ({ row }) => <ChipCell>{row.original.eventType}</ChipCell>,
+				cell: ({ row }) => <ChipCell>{row.original.eventType ?? "—"}</ChipCell>,
 			},
 			{
 				id: "city",

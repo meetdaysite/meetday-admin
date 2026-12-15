@@ -18,6 +18,8 @@ import {
 	Handshake,
 	Headset,
 	Rocket,
+	Tag,
+	Ticket,
 	type LucideIcon,
 } from "lucide-react"
 import { useAuthStore } from "@/stores/auth.store"
@@ -224,6 +226,18 @@ const NAV: NavItem[] = [
 			},
 		],
 	},
+	{
+		label: "Ticketed Events",
+		href: "/events?kind=TICKETED_ONLY",
+		icon: Ticket,
+		permission: "event.approve",
+	},
+	{
+		label: "Coupons",
+		href: "/coupons",
+		icon: Tag,
+		permission: "coupon.view",
+	},
 ]
 
 const BOTTOM_NAV: NavItem[] = [
@@ -351,8 +365,9 @@ export function Sidebar() {
 		NAV.forEach((item) => {
 			if (item.subItems) {
 				const hasActiveSub = item.subItems.some((sub) => {
-					if (sub.exact) return pathname === sub.href
-					return pathname === sub.href || pathname.startsWith(sub.href + "/")
+					const subPath = sub.href.split("?")[0]
+					if (sub.exact) return pathname === subPath
+					return pathname === subPath || pathname.startsWith(subPath + "/")
 				})
 				if (hasActiveSub) activeLabel = item.label
 			}
@@ -364,8 +379,10 @@ export function Sidebar() {
 	}, [pathname])
 
 	function isActive(item: NavItem | SubItem) {
-		if (item.exact) return pathname === item.href
-		return pathname === item.href || pathname.startsWith(item.href + "/")
+		const itemPath = item.href?.split("?")[0]
+		if (!itemPath) return false
+		if (item.exact) return pathname === itemPath
+		return pathname === itemPath || pathname.startsWith(itemPath + "/")
 	}
 
 	function canSee(permission?: Permission) {

@@ -119,6 +119,8 @@ export type HostDetail = {
 	payoutAccount: PayoutAccount | null
 }
 
+export type EventKind = "HOST_EVENT" | "TICKETED_ONLY"
+
 export type EventStatus = "DRAFT" | "UNDER_REVIEW" | "PUBLISHED" | "CANCELLED" | "COMPLETED"
 
 export type CouponStatus = "ACTIVE" | "EXPIRED" | "DISABLED"
@@ -144,6 +146,7 @@ export type Admin = {
 export type Host = {
 	id: string
 	displayName: string
+	communityName?: string | null
 	hostType: string
 	kycStatus: KycStatus
 	approvalStatus: ApprovalStatus
@@ -188,6 +191,7 @@ export type EventMediaItem = {
 	id: string
 	eventId: string
 	url: string
+	key?: string
 	type: "COVER" | "GALLERY"
 	order: number
 	createdAt: string
@@ -221,8 +225,10 @@ export type EventRefundPolicy = {
 
 export type Event = {
 	id: string
+	kind?: EventKind
+	slug?: string | null
 	title: string
-	eventType: string
+	eventType: string | null
 	eventDate: string
 	city: string
 	isFree: boolean
@@ -231,7 +237,7 @@ export type Event = {
 	createdAt?: string          // present in all-events, absent in pending-events
 	submittedAt?: string | null // present in all-events
 	category: { id: string; name: string } | null
-	hostProfile: EventHostProfile
+	hostProfile: EventHostProfile | null
 }
 
 export type EventDetail = Omit<Event, "status" | "updatedAt"> & {
@@ -243,6 +249,8 @@ export type EventDetail = Omit<Event, "status" | "updatedAt"> & {
 	endTime: string | null
 	venueName: string | null
 	fullAddress: string | null
+	latitude?: number | null
+	longitude?: number | null
 	languages: string[]
 	tags: string[]
 	whatToExpect: string[]
@@ -794,8 +802,106 @@ export type Coupon = {
 	usageCount?: number
 	maxUsages: number | null       // null = unlimited total uses
 	maxUsagesPerUser: number | null // null = unlimited per-user uses
+	validFrom?: string | null
+	validUntil?: string | null
+	eventId?: string | null
+	event?: {
+		id: string
+		title: string | null
+		kind: EventKind
+	} | null
+	_count?: {
+		redemptions?: number
+		orderUsages?: number
+		communityEligibilities?: number
+	}
+	communityEligibilities?: Array<{
+		id: string
+		hostProfileId: string
+		hostProfile: {
+			id: string
+			displayName: string | null
+			communityName: string | null
+			user: {
+				id: string
+				firstName: string
+				lastName: string
+				email: string | null
+			}
+		}
+	}>
 	isActive: boolean
 	redemptions: CouponRedemption[]
+}
+
+export type CommunityTierCap = {
+	ticketId: string
+	tierName: string
+	tierPrice?: number
+	totalCapacity: number
+	eventSoldCount?: number
+	maxTickets: number | null
+	soldCount: number
+	allocatedAcrossAll?: number
+}
+
+export type EventEligibility = {
+	id: string
+	eventId: string
+	hostProfileId: string
+	communityName: string
+	communityCode: string
+	maxTickets: number | null
+	soldCount: number
+	isActive: boolean
+	createdAt: string
+	updatedAt: string
+	tierCaps?: CommunityTierCap[]
+	hostProfile: {
+		id: string
+		displayName: string | null
+		communityName: string | null
+		user: {
+			id: string
+			firstName: string
+			lastName: string
+			email: string | null
+		}
+	}
+}
+
+export type CouponCommunitiesResponse = {
+	couponId: string
+	eventId: string | null
+	communities: Array<{
+		id: string
+		hostProfileId: string
+		communityName: string
+		displayName: string | null
+		email: string | null
+	}>
+}
+
+export type AdminScannerSession = {
+	id: string
+	eventId: string
+	staffName: string
+	staffEmail: string
+	label: string | null
+	token: string
+	scannerUrl: string
+	expiresAt: string
+	isActive: boolean
+	createdAt: string
+}
+
+export type AdminScannerStatus = {
+	session: AdminScannerSession | null
+	stats: {
+		totalIssued: number
+		checkedIn: number
+		remaining: number
+	}
 }
 
 /** @deprecated Use CouponRedemption instead */
@@ -1067,4 +1173,87 @@ export type CampaignUpdatePayload = Partial<
 > & {
 	barterElements?: string
 	description?: string
+}
+
+export type TicketedEventTierQuantity = {
+	tierName: string
+	quantity: number
+}
+
+export type TicketedEventCouponUsageSummary = {
+	code: string
+	count: number
+}
+
+export type TicketedEventAssignedCoupon = {
+	id: string
+	code: string
+	discountType: DiscountType
+	discountValue: number
+	isActive: boolean
+	usedCount: number
+}
+
+export type TicketedEventCommunityReportRow = {
+	eligibilityId: string | null
+	hostProfileId: string | null
+	communityName: string
+	communityCode: string | null
+	isActive: boolean
+	maxTickets: number | null
+	soldCount: number
+	tierCaps?: CommunityTierCap[]
+	assignedCoupons: TicketedEventAssignedCoupon[]
+	ticketsByTier: TicketedEventTierQuantity[]
+	totalTickets: number
+	grossAmount: number
+	discountGiven: number
+	netAmount: number
+	orderCount: number
+	couponsUsed: TicketedEventCouponUsageSummary[]
+	issued: number
+	scannedCount: number
+}
+
+export type TicketedEventCommunityReportsResponse = {
+	eventId: string
+	eventTitle: string
+	communities: TicketedEventCommunityReportRow[]
+	unattributed: TicketedEventCommunityReportRow
+	totals: {
+		totalTickets: number
+		grossAmount: number
+		discountGiven: number
+		netAmount: number
+		orderCount: number
+		issued: number
+		scannedCount: number
+	}
+}
+
+export type TicketedEventOrder = {
+	id: string
+	bookingId: string
+	buyerName: string
+	buyerEmail: string
+	buyerPhone: string | null
+	communityEligibilityId: string | null
+	communityName: string
+	communityCode: string | null
+	ticketsByTier: TicketedEventTierQuantity[]
+	totalTickets: number
+	couponCode: string | null
+	grossAmount: number
+	discountAmount: number
+	amountPaid: number
+	status: OrderStatus
+	createdAt: string
+	confirmedAt: string | null
+}
+
+export type TicketedEventOrdersResponse = {
+	orders: TicketedEventOrder[]
+	total: number
+	page: number
+	limit: number
 }

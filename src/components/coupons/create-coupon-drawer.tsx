@@ -1,12 +1,20 @@
-﻿"use client"
+"use client"
 
-import { useEffect, useId, useState } from "react"
+import { useEffect, useId, useMemo, useState } from "react"
+import { useQuery } from "@tanstack/react-query"
 import { RefreshCw, Loader2 } from "lucide-react"
 import { Drawer, DrawerFooter } from "@/components/ui/drawer"
-import { createCoupon } from "@/lib/api/coupons"
-import type { CouponTarget, DiscountType } from "@/types"
+import { createCoupon, setCouponCommunities, updateCoupon } from "@/lib/api/coupons"
+import { getEventById, getEventEligibility, getEvents } from "@/lib/api/events"
+import type { Coupon, CouponTarget, DiscountType } from "@/types"
 import axios from "axios"
 import { toast } from "sonner"
+
+function getLocalTodayDateTimeMin(): string {
+	const d = new Date()
+	const pad = (n: number) => String(n).padStart(2, "0")
+	return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T00:00`
+}
 
 //  Helpers
 
@@ -26,7 +34,10 @@ function inputCls(hasError?: boolean) {
 
 function getApiErrorMessage(err: unknown): string {
 	if (axios.isAxiosError(err)) {
-		return err.response?.data?.message ?? err.message
+		const msg = err.response?.data?.message
+		if (Array.isArray(msg)) return msg.join(", ")
+		if (typeof msg === "string") return msg
+		return err.message
 	}
 	return err instanceof Error ? err.message : "Something went wrong"
 }
@@ -37,41 +48,134 @@ export type CreateCouponDrawerProps = {
 	open: boolean
 	onClose: () => void
 	onSuccess: () => void
+	defaultEventId?: string
+	coupon?: Coupon | null
+}
+
+function toDateTimeLocal(iso?: string | null): string {
+	if (!iso) return ""
+	const d = new Date(iso)
+	if (Number.isNaN(d.getTime())) return ""
+	const pad = (n: number) => String(n).padStart(2, "0")
+	return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
 //  Component
 
-export function CreateCouponDrawer({ open, onClose, onSuccess }: CreateCouponDrawerProps) {
+export function CreateCouponDrawer({
+	open,
+	onClose,
+	onSuccess,
+	defaultEventId,
+	coupon,
+}: CreateCouponDrawerProps) {
 	const uid = useId()
+	const isEditMode = !!coupon
 
 	//  Form state 
 	const [code, setCode]                         = useState("")
 	const [autoGenerate, setAutoGenerate]         = useState(false)
 	const [description, setDescription]           = useState("")
 	const [target, setTarget]                     = useState<CouponTarget>("ATTENDEE")
+	const [isCommunityCoupon, setIsCommunityCoupon] = useState(true)
+	const [eventId, setEventId]                   = useState("")
 	const [discountType, setDiscountType]         = useState<DiscountType>("PERCENTAGE")
 	const [discountValue, setDiscountValue]       = useState("")
 	const [maxUsages, setMaxUsages]               = useState("")
 	const [maxUsagesPerUser, setMaxUsagesPerUser] = useState("")
+	const [validFrom, setValidFrom]               = useState("")
+	const [validUntil, setValidUntil]             = useState("")
+	const [selectedHostIds, setSelectedHostIds]   = useState<string[]>([])
+	const [communitySearch, setCommunitySearch]   = useState("")
 
 	//  UI state 
 	const [errors, setErrors]       = useState<Record<string, string>>({})
 	const [isSubmitting, setSubmitting] = useState(false)
 
-	// Reset form when drawer closes
-	useEffect(() => {
-		if (!open) {
-			setCode("")
-			setAutoGenerate(false)
-			setDescription("")
-			setTarget("ATTENDEE")
-			setDiscountType("PERCENTAGE")
-			setDiscountValue("")
-			setMaxUsages("")
-			setMaxUsagesPerUser("")
-			setErrors({})
+	const { data: ticketedEventsData, isLoading: loadingEvents } = useQuery({
+		queryKey: ["admin", "events", "TICKETED_ONLY", "coupon-select"],
+		queryFn: () => getEvents({ kind: "TICKETED_ONLY", limit: 100 }),
+		enabled: open && target === "ATTENDEE",
+	})
+
+	const { data: selectedEventDetail } = useQuery({
+		queryKey: ["admin", "events", eventId, "detail-for-coupon"],
+		queryFn: () => getEventById(eventId),
+		enabled: open && target === "ATTENDEE" && isCommunityCoupon && !!eventId,
+	})
+
+	const { data: eligibleCommunities = [], isLoading: loadingEligibleCommunities } = useQuery({
+		queryKey: ["admin", "events", eventId, "eligibility-for-coupon"],
+		queryFn: () => getEventEligibility(eventId),
+		enabled: open && target === "ATTENDEE" && isCommunityCoupon && !!eventId,
+	})
+
+	const filteredEligibleCommunities = useMemo(() => {
+		const q = communitySearch.trim().toLowerCase()
+		if (!q) return eligibleCommunities
+		return eligibleCommunities.filter(
+			(c) =>
+				c.communityName.toLowerCase().includes(q) ||
+				(c.hostProfile.user.email ?? "").toLowerCase().includes(q),
+		)
+	}, [eligibleCommunities, communitySearch])
+
+	const { minPaidTierPrice, hasOnlyFreeTiers } = useMemo(() => {
+		const tickets = selectedEventDetail?.tickets ?? []
+		if (tickets.length === 0) {
+			return { minPaidTierPrice: null as number | null, hasOnlyFreeTiers: false }
 		}
-	}, [open])
+		const paidPrices = tickets.map((t) => Number(t.price)).filter((p) => Number.isFinite(p) && p > 0)
+		if (paidPrices.length === 0) {
+			return { minPaidTierPrice: null as number | null, hasOnlyFreeTiers: true }
+		}
+		return { minPaidTierPrice: Math.min(...paidPrices), hasOnlyFreeTiers: false }
+	}, [selectedEventDetail])
+
+	// Sync coupon / defaultEventId / reset form when drawer opens/closes
+	useEffect(() => {
+		if (open) {
+			if (coupon) {
+				setCode(coupon.code)
+				setAutoGenerate(false)
+				setDescription(coupon.description ?? "")
+				setTarget(coupon.target)
+				setIsCommunityCoupon(coupon.target === "ATTENDEE" && !!coupon.eventId)
+				setEventId(coupon.eventId ?? "")
+				setDiscountType(coupon.discountType)
+				setDiscountValue(String(coupon.discountValue))
+				setMaxUsages(coupon.maxUsages != null ? String(coupon.maxUsages) : "")
+				setMaxUsagesPerUser(coupon.maxUsagesPerUser != null ? String(coupon.maxUsagesPerUser) : "")
+				setValidFrom(toDateTimeLocal(coupon.validFrom))
+				setValidUntil(toDateTimeLocal(coupon.validUntil))
+				setSelectedHostIds((coupon.communityEligibilities ?? []).map((c) => c.hostProfileId))
+				setCommunitySearch("")
+				setErrors({})
+				return
+			}
+			if (defaultEventId) {
+				setTarget("ATTENDEE")
+				setIsCommunityCoupon(true)
+				setEventId(defaultEventId)
+			}
+			return
+		}
+		setCode("")
+		setAutoGenerate(false)
+		setDescription("")
+		setTarget("ATTENDEE")
+		setIsCommunityCoupon(true)
+		setEventId("")
+		setDiscountType("PERCENTAGE")
+		setDiscountValue("")
+		setMaxUsages("")
+		setMaxUsagesPerUser("")
+		setValidFrom("")
+		setValidUntil("")
+		setSelectedHostIds([])
+		setCommunitySearch("")
+		setErrors({})
+	}, [open, defaultEventId, coupon])
 
 	function handleAutoGenerate() {
 		setCode(generateCode())
@@ -88,15 +192,30 @@ export function CreateCouponDrawer({ open, onClose, onSuccess }: CreateCouponDra
 
 		if (!code.trim()) {
 			errs.code = "Coupon code is required."
-		} else if (!/^[A-Z0-9_-]{3,20}$/.test(code.trim())) {
-			errs.code = "Code must be 3-20 chars: uppercase letters, numbers, - or _."
+		} else if (!/^[A-Z0-9_-]{3,30}$/.test(code.trim())) {
+			errs.code = "Code must be 3-30 chars: uppercase letters, numbers, - or _."
+		}
+
+		if (target === "ATTENDEE" && isCommunityCoupon && !eventId) {
+			errs.eventId = "Select a Ticketed Event for this community coupon."
 		}
 
 		const val = Number(discountValue)
 		if (!discountValue || isNaN(val) || val <= 0) {
 			errs.discountValue = "Enter a valid positive number."
-		} else if (discountType === "PERCENTAGE" && val > 100) {
-			errs.discountValue = "Percentage cannot exceed 100."
+		} else if (discountType === "PERCENTAGE") {
+			if (val < 1 || val > 100) {
+				errs.discountValue = "Percentage must be between 1 and 100."
+			}
+		} else if (
+			discountType === "FLAT" &&
+			target === "ATTENDEE" &&
+			isCommunityCoupon &&
+			hasOnlyFreeTiers
+		) {
+			errs.discountValue = "All tiers on this event are free (₹0). Add a paid tier or use Percentage."
+		} else if (discountType === "FLAT" && minPaidTierPrice !== null && val > minPaidTierPrice) {
+			errs.discountValue = `Flat discount cannot exceed the cheapest paid tier price (₹${minPaidTierPrice}).`
 		}
 
 		if (maxUsages) {
@@ -111,6 +230,10 @@ export function CreateCouponDrawer({ open, onClose, onSuccess }: CreateCouponDra
 				errs.maxUsagesPerUser = "Enter a valid positive integer, or leave blank for unlimited."
 		}
 
+		if (validFrom && validUntil && new Date(validFrom) >= new Date(validUntil)) {
+			errs.validUntil = "End date/time must be after start date/time."
+		}
+
 		setErrors(errs)
 		return Object.keys(errs).length === 0
 	}
@@ -119,20 +242,47 @@ export function CreateCouponDrawer({ open, onClose, onSuccess }: CreateCouponDra
 		e.preventDefault()
 		if (!validate()) return
 
+		const attachTicketedEvent = target === "ATTENDEE" && isCommunityCoupon
+
 		setSubmitting(true)
 		try {
-			const coupon = await createCoupon({
-				code: code.trim(),
-				...(description.trim() && { description: description.trim() }),
-				target,
-				discountType,
-				discountValue: Number(discountValue),
-				maxUsages: maxUsages ? Number(maxUsages) : null,
-				maxUsagesPerUser: maxUsagesPerUser ? Number(maxUsagesPerUser) : null,
-			})
-			toast.success("Coupon created", {
-				description: `${coupon.code} is now live and can be redeemed.`,
-			})
+			if (isEditMode && coupon) {
+				const updated = await updateCoupon(coupon.id, {
+					...(coupon.usageCount === 0 ? { code: code.trim() } : {}),
+					description: description.trim() || null,
+					discountType,
+					discountValue: Number(discountValue),
+					maxUsages: maxUsages ? Number(maxUsages) : null,
+					maxUsagesPerUser: maxUsagesPerUser ? Number(maxUsagesPerUser) : null,
+					validFrom: validFrom ? new Date(validFrom).toISOString() : null,
+					validUntil: validUntil ? new Date(validUntil).toISOString() : null,
+				})
+				if (attachTicketedEvent && eventId) {
+					await setCouponCommunities(updated.id, selectedHostIds)
+				}
+				toast.success("Coupon updated", {
+					description: `${updated.code} changes saved.`,
+				})
+			} else {
+				const created = await createCoupon({
+					code: code.trim(),
+					...(description.trim() && { description: description.trim() }),
+					target,
+					discountType,
+					discountValue: Number(discountValue),
+					maxUsages: maxUsages ? Number(maxUsages) : null,
+					maxUsagesPerUser: maxUsagesPerUser ? Number(maxUsagesPerUser) : null,
+					...(validFrom ? { validFrom: new Date(validFrom).toISOString() } : {}),
+					...(validUntil ? { validUntil: new Date(validUntil).toISOString() } : {}),
+					...(attachTicketedEvent ? { eventId, forTicketedEvent: true } : {}),
+				})
+				if (attachTicketedEvent && selectedHostIds.length > 0) {
+					await setCouponCommunities(created.id, selectedHostIds)
+				}
+				toast.success("Coupon created", {
+					description: `${created.code} is now live and can be redeemed.`,
+				})
+			}
 			onClose()
 			onSuccess()
 		} catch (err) {
@@ -140,7 +290,9 @@ export function CreateCouponDrawer({ open, onClose, onSuccess }: CreateCouponDra
 			if (axios.isAxiosError(err) && err.response?.status === 409) {
 				setErrors({ code: message || "A coupon with this code already exists." })
 			} else {
-				toast.error("Failed to create coupon", { description: message })
+				toast.error(isEditMode ? "Failed to update coupon" : "Failed to create coupon", {
+					description: message,
+				})
 			}
 		} finally {
 			setSubmitting(false)
@@ -151,11 +303,15 @@ export function CreateCouponDrawer({ open, onClose, onSuccess }: CreateCouponDra
 		<Drawer
 			open={open}
 			onClose={onClose}
-			title="New Coupon"
-			description="Create a new discount coupon for hosts or attendees."
+			title={isEditMode ? `Edit Coupon · ${coupon?.code ?? ""}` : "New Coupon"}
+			description={
+				isEditMode
+					? "Update coupon discount, limits, validity, or linked communities."
+					: "Create a new discount coupon for hosts or attendees."
+			}
 			width="max-w-md"
 		>
-			<form id="create-coupon-form" onSubmit={handleSubmit} className="space-y-5">
+			<form id="create-coupon-form" noValidate onSubmit={handleSubmit} className="space-y-5">
 				{/*  Code  */}
 				<div className="space-y-1.5">
 					<label htmlFor={`${uid}-code`} className="block text-xs font-medium text-text-primary">
@@ -166,20 +322,26 @@ export function CreateCouponDrawer({ open, onClose, onSuccess }: CreateCouponDra
 							id={`${uid}-code`}
 							value={code}
 							onChange={(e) => handleCodeEdit(e.target.value)}
+							disabled={isEditMode && (coupon?.usageCount ?? 0) > 0}
 							placeholder="e.g. SUMMER20"
-							maxLength={20}
-							className={`${inputCls(!!errors.code)} flex-1 font-mono tracking-wide`}
+							maxLength={30}
+							className={`${inputCls(!!errors.code)} flex-1 font-mono tracking-wide disabled:opacity-60`}
 						/>
-						<button
-							type="button"
-							onClick={handleAutoGenerate}
-							title="Auto-generate code"
-							className="inline-flex items-center gap-1.5 shrink-0 rounded-lg border border-border-default px-3 py-2.5 text-xs font-semibold text-text-secondary hover:bg-neutral-50 transition-colors"
-						>
-							<RefreshCw size={12} className={autoGenerate ? "text-text-brand" : ""} />
-							Auto
-						</button>
+						{!isEditMode && (
+							<button
+								type="button"
+								onClick={handleAutoGenerate}
+								title="Auto-generate code"
+								className="inline-flex items-center gap-1.5 shrink-0 rounded-lg border border-border-default px-3 py-2.5 text-xs font-semibold text-text-secondary hover:bg-neutral-50 transition-colors"
+							>
+								<RefreshCw size={12} className={autoGenerate ? "text-text-brand" : ""} />
+								Auto
+							</button>
+						)}
 					</div>
+					{isEditMode && (coupon?.usageCount ?? 0) > 0 && (
+						<p className="text-[11px] text-text-tertiary">Code cannot be renamed after redemptions.</p>
+					)}
 					{autoGenerate && (
 						<p className="text-[11px] text-text-tertiary">Auto-generated. You can still edit it.</p>
 					)}
@@ -220,7 +382,13 @@ export function CreateCouponDrawer({ open, onClose, onSuccess }: CreateCouponDra
 								<input
 									type="radio"
 									checked={target === t}
-									onChange={() => setTarget(t)}
+									disabled={isEditMode}
+									onChange={() => {
+										setTarget(t)
+										if (t === "HOST") {
+											setEventId("")
+										}
+									}}
 									className="accent-brand-red"
 								/>
 								<div>
@@ -228,13 +396,134 @@ export function CreateCouponDrawer({ open, onClose, onSuccess }: CreateCouponDra
 										{t === "ATTENDEE" ? "Attendee" : "Host"}
 									</p>
 									<p className="text-[11px] text-text-tertiary leading-relaxed">
-										{t === "ATTENDEE" ? "Applied to attendee fees" : "Applied to host fees"}
+										{t === "ATTENDEE" ? "Applied to attendee tickets" : "Applied to host fees"}
 									</p>
 								</div>
 							</label>
 						))}
 					</div>
 				</div>
+
+				{/*  Community / Ticketed Event scope  */}
+				{target === "ATTENDEE" && (
+					<div className="space-y-3 rounded-xl border border-border-subtle bg-neutral-50/60 p-3.5">
+						<div className="flex items-center justify-between gap-2">
+							<div>
+								<p className="text-xs font-semibold text-text-primary">
+									Community Coupon (Ticketed Events)
+								</p>
+								<p className="text-[11px] text-text-tertiary">
+									Tie this coupon to a specific Ticketed Event.
+								</p>
+							</div>
+							<input
+								type="checkbox"
+								checked={isCommunityCoupon}
+								disabled={isEditMode}
+								onChange={(e) => {
+									setIsCommunityCoupon(e.target.checked)
+									if (!e.target.checked) {
+										setEventId("")
+									}
+								}}
+								className="h-4 w-4 accent-brand-red cursor-pointer"
+							/>
+						</div>
+
+						{isCommunityCoupon && (
+							<div className="space-y-1.5">
+								<label htmlFor={`${uid}-eventId`} className="block text-xs font-medium text-text-primary">
+									Ticketed Event *
+								</label>
+								<select
+									id={`${uid}-eventId`}
+									value={eventId}
+									onChange={(e) => {
+										setEventId(e.target.value)
+										setSelectedHostIds([])
+									}}
+									disabled={loadingEvents || isEditMode}
+									className={inputCls(!!errors.eventId)}
+								>
+									<option value="">
+										{loadingEvents ? "Loading Ticketed Events…" : "Select a Ticketed Event…"}
+									</option>
+									{(ticketedEventsData?.events ?? []).map((ev) => (
+										<option key={ev.id} value={ev.id}>
+											{ev.title} ({ev.city})
+										</option>
+									))}
+								</select>
+								{errors.eventId && (
+									<p className="text-[11px] text-red-600">{errors.eventId}</p>
+								)}
+
+								{eventId && (
+									<div className="space-y-2 pt-2">
+										<div className="flex items-center justify-between">
+											<label className="block text-xs font-medium text-text-primary">
+												Linked Communities (Eligible Only)
+											</label>
+											<span className="text-[11px] text-text-tertiary">
+												{selectedHostIds.length} selected
+											</span>
+										</div>
+										<input
+											type="text"
+											value={communitySearch}
+											onChange={(e) => setCommunitySearch(e.target.value)}
+											placeholder="Filter eligible communities…"
+											className={inputCls()}
+										/>
+										<div className="max-h-36 overflow-y-auto rounded-lg border border-border-default bg-surface-canvas divide-y divide-border-subtle">
+											{loadingEligibleCommunities ? (
+												<p className="py-3 text-center text-xs text-text-tertiary">
+													Loading eligible communities…
+												</p>
+											) : filteredEligibleCommunities.length === 0 ? (
+												<p className="py-3 text-center text-xs text-text-tertiary">
+													No eligible communities for this event yet.
+												</p>
+											) : (
+												filteredEligibleCommunities.map((c) => {
+													const checked = selectedHostIds.includes(c.hostProfileId)
+													return (
+														<label
+															key={c.hostProfileId}
+															className="flex items-center gap-2 px-3 py-2 text-xs cursor-pointer hover:bg-neutral-50"
+														>
+															<input
+																type="checkbox"
+																checked={checked}
+																onChange={() =>
+																	setSelectedHostIds((prev) =>
+																		prev.includes(c.hostProfileId)
+																			? prev.filter((id) => id !== c.hostProfileId)
+																			: [...prev, c.hostProfileId],
+																	)
+																}
+																className="h-3.5 w-3.5 accent-brand-red"
+															/>
+															<span className="truncate font-medium text-text-primary">
+																{c.communityName}
+															</span>
+															<span className="ml-auto text-[11px] font-mono text-text-tertiary">
+																{c.communityCode}
+															</span>
+														</label>
+													)
+												})
+											)}
+										</div>
+										<p className="text-[11px] text-text-tertiary">
+											Only linked communities can use this coupon. A coupon with no links cannot be used.
+										</p>
+									</div>
+								)}
+							</div>
+						)}
+					</div>
+				)}
 
 				{/*  Discount  */}
 				<div className="grid grid-cols-2 gap-3">
@@ -245,28 +534,40 @@ export function CreateCouponDrawer({ open, onClose, onSuccess }: CreateCouponDra
 						<select
 							id={`${uid}-type`}
 							value={discountType}
-							onChange={(e) => setDiscountType(e.target.value as DiscountType)}
+							onChange={(e) => {
+								setDiscountType(e.target.value as DiscountType)
+								setErrors((prev) => ({ ...prev, discountValue: "" }))
+							}}
 							className={inputCls()}
 						>
 							<option value="PERCENTAGE">Percentage (%)</option>
-							<option value="FLAT">Flat amount (र )</option>
+							<option value="FLAT">Flat amount (₹)</option>
 						</select>
 					</div>
 					<div className="space-y-1.5">
 						<label htmlFor={`${uid}-value`} className="block text-xs font-medium text-text-primary">
-							{discountType === "PERCENTAGE" ? "Percentage *" : "Amount (र ) *"}
+							{discountType === "PERCENTAGE" ? "Percentage *" : "Amount (₹) *"}
 						</label>
 						<input
 							id={`${uid}-value`}
 							type="number"
-							min={1}
-							max={discountType === "PERCENTAGE" ? 100 : undefined}
-							step={discountType === "PERCENTAGE" ? 1 : 0.01}
+							min={discountType === "PERCENTAGE" ? 1 : 0.01}
+							step={discountType === "PERCENTAGE" ? 1 : "any"}
 							value={discountValue}
 							onChange={(e) => setDiscountValue(e.target.value)}
 							placeholder={discountType === "PERCENTAGE" ? "e.g. 20" : "e.g. 100"}
 							className={inputCls(!!errors.discountValue)}
 						/>
+						{discountType === "FLAT" && hasOnlyFreeTiers && (
+							<p className="text-[11px] text-amber-700">
+								All tiers on the selected event are ₹0; add a paid tier or switch to Percentage.
+							</p>
+						)}
+						{discountType === "FLAT" && minPaidTierPrice !== null && (
+							<p className="text-[11px] text-text-tertiary">
+								Max allowed: ₹{minPaidTierPrice} (cheapest paid tier).
+							</p>
+						)}
 						{errors.discountValue && (
 							<p className="text-[11px] text-red-600">{errors.discountValue}</p>
 						)}
@@ -314,6 +615,53 @@ export function CreateCouponDrawer({ open, onClose, onSuccess }: CreateCouponDra
 						<p className="text-[11px] text-text-tertiary">Max per single user.</p>
 					</div>
 				</div>
+
+				{/*  Validity window  */}
+				{(() => {
+					const todayMin = getLocalTodayDateTimeMin()
+					return (
+						<div className="grid grid-cols-2 gap-3">
+							<div className="space-y-1.5">
+								<label htmlFor={`${uid}-validFrom`} className="block text-xs font-medium text-text-primary">
+									Valid From
+								</label>
+								<input
+									id={`${uid}-validFrom`}
+									type="datetime-local"
+									min={todayMin}
+									value={validFrom}
+									onChange={(e) => {
+										const nextFrom = e.target.value
+										setValidFrom(nextFrom)
+										if (nextFrom && validUntil && validUntil < nextFrom) {
+											setValidUntil("")
+										}
+									}}
+									className={inputCls(!!errors.validFrom)}
+								/>
+								{errors.validFrom && (
+									<p className="text-[11px] text-red-600">{errors.validFrom}</p>
+								)}
+							</div>
+							<div className="space-y-1.5">
+								<label htmlFor={`${uid}-validUntil`} className="block text-xs font-medium text-text-primary">
+									Valid Until
+								</label>
+								<input
+									id={`${uid}-validUntil`}
+									type="datetime-local"
+									min={validFrom || todayMin}
+									value={validUntil}
+									onChange={(e) => setValidUntil(e.target.value)}
+									className={inputCls(!!errors.validUntil)}
+								/>
+								{errors.validUntil && (
+									<p className="text-[11px] text-red-600">{errors.validUntil}</p>
+								)}
+							</div>
+						</div>
+					)
+				})()}
 			</form>
 
 			<DrawerFooter>
@@ -332,7 +680,7 @@ export function CreateCouponDrawer({ open, onClose, onSuccess }: CreateCouponDra
 					className="flex items-center gap-1.5 rounded-lg bg-action-primary px-4 py-2 text-xs font-semibold text-white hover:bg-action-primary-hover transition-colors disabled:opacity-70"
 				>
 					{isSubmitting && <Loader2 size={13} className="animate-spin" />}
-					Create Coupon
+					{isEditMode ? "Save Changes" : "Create Coupon"}
 				</button>
 			</DrawerFooter>
 		</Drawer>

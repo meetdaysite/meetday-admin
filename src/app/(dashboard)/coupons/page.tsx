@@ -1,4 +1,4 @@
-﻿﻿"use client"
+"use client"
 
 import { CouponUsageDrawer } from "@/components/coupons/coupon-usage-drawer"
 import { CreateCouponDrawer } from "@/components/coupons/create-coupon-drawer"
@@ -11,12 +11,15 @@ import { PermissionGuard } from "@/components/ui/permission-guard"
 import { FilterSelect } from "@/components/ui/filter-select"
 import { SearchInput } from "@/components/ui/search-input"
 import { ChipCell, ProgressCell, TwoLineCell } from "@/components/ui/table-cells"
-import { disableCoupon, getCoupons } from "@/lib/api/coupons"
+import { disableCoupon, enableCoupon, getCoupons, getCouponById } from "@/lib/api/coupons"
+import { getEvents } from "@/lib/api/events"
 import { extractApiErrorMessage } from "@/lib/error-handler"
+import { formatDate } from "@/lib/formatters"
 import { usePermission } from "@/lib/hooks/use-permission"
 import type { Coupon, CouponTarget } from "@/types"
+import { useQuery } from "@tanstack/react-query"
 import { type ColumnDef } from "@tanstack/react-table"
-import { Plus } from "lucide-react"
+import { Pencil, Plus } from "lucide-react"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { toast } from "sonner"
 
@@ -27,7 +30,14 @@ const PAGE_LIMIT = 20
 // Helpers
 
 function discountLabel(c: Coupon): string {
-	return c.discountType === "PERCENTAGE" ? `${c.discountValue}%` : `र ${c.discountValue}`
+	return c.discountType === "PERCENTAGE" ? `${c.discountValue}%` : `₹${c.discountValue}`
+}
+
+function validityLabel(c: Coupon): string {
+	if (!c.validFrom && !c.validUntil) return "No expiry"
+	if (c.validFrom && c.validUntil) return `${formatDate(c.validFrom)} – ${formatDate(c.validUntil)}`
+	if (c.validFrom) return `From ${formatDate(c.validFrom)}`
+	return `Until ${formatDate(c.validUntil!)}`
 }
 
 // Filter
@@ -63,18 +73,38 @@ export default function CouponsPage() {
 	// â"€â"€ Filter state â"€â"€
 	const [activeFilter, setActiveFilter] = useState<ActiveFilter>("ALL")
 	const [targetFilter, setTargetFilter] = useState<TargetFilter>("ALL")
+	const [eventFilter, setEventFilter] = useState<string>("ALL")
 	const [search, setSearch] = useState("")
+
+	const { data: ticketedEventsData } = useQuery({
+		queryKey: ["admin", "events", "TICKETED_ONLY", "coupon-filter"],
+		queryFn: () => getEvents({ kind: "TICKETED_ONLY", limit: 100 }),
+		enabled: canView,
+	})
+
+	const eventFilterOptions = useMemo(
+		() => [
+			{ label: "All events", value: "ALL" },
+			...(ticketedEventsData?.events ?? []).map((ev) => ({
+				label: ev.title,
+				value: ev.id,
+			})),
+		],
+		[ticketedEventsData],
+	)
 
 	// â"€â"€ Drawer state â"€â"€
 	const [selectedCoupon, setSelectedCoupon] = useState<Coupon | null>(null)
 	const [drawerOpen, setDrawerOpen] = useState(false)
 
-	// â"€â"€ Create drawer state â"€â"€
+	// ── Create / Edit drawer state ──
 	const [createDrawerOpen, setCreateDrawerOpen] = useState(false)
+	const [editingCoupon, setEditingCoupon] = useState<Coupon | null>(null)
 
 	// â"€â"€ Disable state â"€â"€
 	const [disableTarget, setDisableTarget] = useState<Coupon | null>(null)
 	const [isDisabling, setIsDisabling] = useState(false)
+	const [enablingId, setEnablingId] = useState<string | null>(null)
 
 	// â"€â"€ Fetch â"€â"€
 	const fetchCoupons = useCallback(async () => {
@@ -86,6 +116,7 @@ export default function CouponsPage() {
 				limit: PAGE_LIMIT,
 				...(targetFilter !== "ALL" && { target: targetFilter }),
 				...(activeFilter !== "ALL" && { isActive: activeFilter === "true" }),
+				...(eventFilter !== "ALL" && { eventId: eventFilter }),
 			})
 			setCoupons(res.coupons)
 			setTotal(res.total)
@@ -95,7 +126,7 @@ export default function CouponsPage() {
 		} finally {
 			setIsLoading(false)
 		}
-	}, [page, activeFilter, targetFilter])
+	}, [page, activeFilter, targetFilter, eventFilter])
 
 	useEffect(() => {
 		fetchCoupons()
@@ -104,7 +135,7 @@ export default function CouponsPage() {
 	// Reset to page 1 when filters change
 	useEffect(() => {
 		setPage(1)
-	}, [activeFilter, targetFilter])
+	}, [activeFilter, targetFilter, eventFilter])
 
 	// â"€â"€ Disable handler â"€â"€
 	async function handleDisable() {
@@ -129,6 +160,25 @@ export default function CouponsPage() {
 		}
 	}
 
+	async function handleEnable(c: Coupon) {
+		setEnablingId(c.id)
+		try {
+			await enableCoupon(c.id)
+			setCoupons(prev => prev.map(item => (item.id === c.id ? { ...item, isActive: true } : item)))
+			if (selectedCoupon?.id === c.id) {
+				setSelectedCoupon(prev => (prev ? { ...prev, isActive: true } : prev))
+			}
+			toast.success("Coupon enabled", {
+				description: `${c.code} is now active and can be redeemed.`,
+			})
+		} catch (err) {
+			const message = extractApiErrorMessage(err)
+			toast.error("Failed to enable coupon", { description: message })
+		} finally {
+			setEnablingId(null)
+		}
+	}
+
 	// â"€â"€ Client-side search (code filter) â"€â"€
 	const filtered = useMemo(() => {
 		if (!search.trim()) return coupons
@@ -147,6 +197,19 @@ export default function CouponsPage() {
 				cell: ({ row }) => (
 					<TwoLineCell primary={row.original.code} secondary={row.original.description} />
 				),
+			},
+			{
+				id: "event",
+				header: "Event",
+				cell: ({ row }) => {
+					const ev = row.original.event
+					return (
+						<TwoLineCell
+							primary={ev?.title ?? "Platform-wide"}
+							secondary={ev ? (ev.kind === "TICKETED_ONLY" ? "Ticketed Event" : "Host Event") : undefined}
+						/>
+					)
+				},
 			},
 			{
 				id: "target",
@@ -176,6 +239,28 @@ export default function CouponsPage() {
 				),
 			},
 			{
+				id: "communities",
+				header: "Communities",
+				cell: ({ row }) => {
+					const ev = row.original.event
+					if (!ev || ev.kind !== "TICKETED_ONLY") {
+						return <span className="text-xs text-text-tertiary">—</span>
+					}
+					const count = row.original._count?.communityEligibilities ?? 0
+					return (
+						<ChipCell
+							className={
+								count > 0
+									? "bg-amber-50 text-amber-800 border border-amber-200"
+									: "bg-neutral-50 text-neutral-600 border border-neutral-200"
+							}
+						>
+							{count} {count === 1 ? "community" : "communities"}
+						</ChipCell>
+					)
+				},
+			},
+			{
 				id: "uses",
 				header: "Uses",
 				cell: ({ row }) => {
@@ -183,6 +268,15 @@ export default function CouponsPage() {
 					const used = c.usageCount ?? c.redemptions?.length ?? 0
 					return <ProgressCell used={used} max={c.maxUsages} />
 				},
+			},
+			{
+				id: "validity",
+				header: "Validity",
+				cell: ({ row }) => (
+					<span className="text-xs text-text-secondary whitespace-nowrap">
+						{validityLabel(row.original)}
+					</span>
+				),
 			},
 			{
 				id: "status",
@@ -207,18 +301,50 @@ export default function CouponsPage() {
 				header: "",
 				cell: ({ row }) => {
 					const c = row.original
-					if (!c.isActive) return null
 					return (
-						<Button
-							variant="secondary"
-							size="sm"
-							onClick={e => {
-								e.stopPropagation()
-								setDisableTarget(c)
-							}}
-						>
-							Disable
-						</Button>
+						<div className="flex items-center justify-end gap-1.5">
+							<Button
+								variant="secondary"
+								size="sm"
+								leftIcon={<Pencil size={11} />}
+								onClick={async e => {
+									e.stopPropagation()
+									try {
+										const full = await getCouponById(c.id)
+										setEditingCoupon(full)
+									} catch {
+										setEditingCoupon(c)
+									}
+									setCreateDrawerOpen(true)
+								}}
+							>
+								Edit
+							</Button>
+							{c.isActive ? (
+								<Button
+									variant="secondary"
+									size="sm"
+									onClick={e => {
+										e.stopPropagation()
+										setDisableTarget(c)
+									}}
+								>
+									Disable
+								</Button>
+							) : (
+								<Button
+									variant="secondary"
+									size="sm"
+									disabled={enablingId === c.id}
+									onClick={e => {
+										e.stopPropagation()
+										void handleEnable(c)
+									}}
+								>
+									{enablingId === c.id ? "Enabling…" : "Enable"}
+								</Button>
+							)}
+						</div>
 					)
 				},
 			},
@@ -264,6 +390,11 @@ export default function CouponsPage() {
 					onChange={v => setTargetFilter(v as TargetFilter)}
 					options={TARGET_OPTIONS}
 				/>
+				<FilterSelect
+					value={eventFilter}
+					onChange={setEventFilter}
+					options={eventFilterOptions}
+				/>
 			</div>
 
 			{/* Error state */}
@@ -304,10 +435,14 @@ export default function CouponsPage() {
 				onPageChange={setPage}
 			/>
 
-			{/* Create coupon drawer */}
+			{/* Create / Edit coupon drawer */}
 			<CreateCouponDrawer
 				open={createDrawerOpen}
-				onClose={() => setCreateDrawerOpen(false)}
+				coupon={editingCoupon}
+				onClose={() => {
+					setCreateDrawerOpen(false)
+					setEditingCoupon(null)
+				}}
 				onSuccess={() => {
 					if (page === 1) {
 						fetchCoupons()
@@ -325,9 +460,19 @@ export default function CouponsPage() {
 					setSelectedCoupon(null)
 				}}
 				coupon={selectedCoupon}
+				onEditClick={c => {
+					setDrawerOpen(false)
+					setSelectedCoupon(null)
+					setEditingCoupon(c)
+					setCreateDrawerOpen(true)
+				}}
+				onDeleteSuccess={() => {
+					fetchCoupons()
+				}}
 				onDisableSuccess={id => {
 					setCoupons(prev => prev.map(c => (c.id === id ? { ...c, isActive: false } : c)))
 				}}
+				onCommunitiesUpdated={fetchCoupons}
 			/>
 
 			{/* Disable confirmation */}
@@ -338,7 +483,7 @@ export default function CouponsPage() {
 				title="Disable coupon"
 				description={
 					disableTarget
-						? `Disable ${disableTarget.code}? It will immediately stop being accepted at checkout and cannot be re-enabled from this panel.`
+						? `Disable ${disableTarget.code}? It will immediately stop being accepted at checkout until re-enabled.`
 						: ""
 				}
 				confirmLabel="Disable"

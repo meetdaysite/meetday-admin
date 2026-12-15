@@ -1,4 +1,4 @@
-﻿"use client"
+"use client"
 
 import { useEffect, useState } from "react"
 import * as Dialog from "@radix-ui/react-dialog"
@@ -30,7 +30,7 @@ import type { Event, EventDetail, EventTicket } from "@/types"
 
 //  Types
 
-export type EventAction = "approve" | "reject"
+export type EventAction = "approve" | "reject" | "forceCancel"
 
 export type EventReviewDrawerProps = {
 	open: boolean
@@ -247,7 +247,9 @@ function RefundPolicyBadge({ type }: { type: string }) {
 
 function EventDetailContent({ detail }: { detail: EventDetail }) {
 	const days = getDaysSince(detail.updatedAt)
-	const hostFullName = `${detail.hostProfile.user.firstName} ${detail.hostProfile.user.lastName}`
+	const hostFullName = detail.hostProfile
+		? `${detail.hostProfile.user.firstName} ${detail.hostProfile.user.lastName}`
+		: null
 	const coverImage = detail.media.find(m => m.type === "COVER")?.url
 	const galleryImages = detail.media.filter(m => m.type === "GALLERY")
 
@@ -256,15 +258,22 @@ function EventDetailContent({ detail }: { detail: EventDetail }) {
 			{/* Status row */}
 			<div className="flex items-center gap-2 flex-wrap">
 				<StatusBadge status={detail.status} />
+				{detail.kind === "TICKETED_ONLY" && (
+					<span className="rounded-full bg-amber-50 px-3 py-1.5 text-[11px] font-semibold text-amber-800 border border-amber-200">
+						Ticketed Event
+					</span>
+				)}
 				{detail.status === "UNDER_REVIEW" && days >= 7 && (
 					<span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-3 py-1.5 text-[11px] font-semibold text-blue-700 border border-blue-200">
 						<Clock size={10} />
 						{daysAgoLabel(days)}
 					</span>
 				)}
-				<span className="rounded-full bg-neutral-100 px-3 py-1.5 text-[11px] font-semibold text-text-secondary border border-neutral-200">
-					{detail.eventType}
-				</span>
+				{detail.eventType && (
+					<span className="rounded-full bg-neutral-100 px-3 py-1.5 text-[11px] font-semibold text-text-secondary border border-neutral-200">
+						{detail.eventType}
+					</span>
+				)}
 				{detail.visibility && detail.visibility !== "PUBLIC" && (
 					<span className="inline-flex items-center gap-1 rounded-full bg-neutral-100 px-3 py-1.5 text-[11px] font-semibold text-text-secondary border border-border-subtle">
 						<Globe size={10} />
@@ -301,14 +310,18 @@ function EventDetailContent({ detail }: { detail: EventDetail }) {
 				<div className="space-y-3.5">
 					<DetailRow
 						icon={Mail}
-						label="Host"
+						label="Owner"
 						value={
-							<span>
-								<span className="block">{detail.hostProfile.displayName}</span>
-								<span className="text-[11px] text-text-tertiary">
-									{hostFullName} · {detail.hostProfile.user.email}
+							detail.hostProfile ? (
+								<span>
+									<span className="block">{detail.hostProfile.displayName}</span>
+									<span className="text-[11px] text-text-tertiary">
+										{hostFullName} · {detail.hostProfile.user.email}
+									</span>
 								</span>
-							</span>
+							) : (
+								<span>MeetDay (Ticketed Event)</span>
+							)
 						}
 					/>
 					<DetailRow
@@ -658,6 +671,7 @@ export function EventReviewDrawer({ open, onClose, event, onAction }: EventRevie
 	const [errorMessage, setErrorMessage] = useState<string | null>(null)
 	const [actionLoading, setActionLoading] = useState<EventAction | null>(null)
 	const [rejectDialogOpen, setRejectDialogOpen] = useState(false)
+	const [forceCancelDialogOpen, setForceCancelDialogOpen] = useState(false)
 
 	useEffect(() => {
 		if (!open || !event) return
@@ -695,6 +709,7 @@ export function EventReviewDrawer({ open, onClose, event, onAction }: EventRevie
 	function handleClose() {
 		setActionLoading(null)
 		setRejectDialogOpen(false)
+		setForceCancelDialogOpen(false)
 		setDetail(null)
 		setFetchState("loading")
 		setErrorMessage(null)
@@ -719,12 +734,24 @@ export function EventReviewDrawer({ open, onClose, event, onAction }: EventRevie
 		handleClose()
 	}
 
+	async function handleForceCancelConfirm(reason: string) {
+		if (!event) return
+		await onAction(event.id, "forceCancel", reason)
+		setForceCancelDialogOpen(false)
+		handleClose()
+	}
+
 	const status = detail?.status ?? event?.status
 	const canReview = status === "UNDER_REVIEW"
+	const canForceCancel = status === "PUBLISHED"
 	const isBusy = actionLoading !== null
 
 	const hostDisplay = event
-		? `${event.hostProfile.displayName} · ${event.hostProfile.user.email}`
+		? event.hostProfile
+			? `${event.hostProfile.displayName} · ${event.hostProfile.user.email}`
+			: event.slug
+				? `MeetDay Ticketed Event · /t/${event.slug}`
+				: "MeetDay Ticketed Event"
 		: undefined
 
 	return (
@@ -748,7 +775,7 @@ export function EventReviewDrawer({ open, onClose, event, onAction }: EventRevie
 
 				{fetchState === "done" && detail && <EventDetailContent detail={detail} />}
 
-				<DrawerFooter className={canReview ? "justify-between" : "justify-end"}>
+				<DrawerFooter className={canReview || canForceCancel ? "justify-between" : "justify-end"}>
 					{canReview ? (
 						<>
 							<button
@@ -770,12 +797,23 @@ export function EventReviewDrawer({ open, onClose, event, onAction }: EventRevie
 							</button>
 						</>
 					) : (
-						<button
-							onClick={handleClose}
-							className="rounded-lg border border-border-default px-3.5 py-2 text-xs font-semibold text-text-primary hover:bg-neutral-50 transition-colors"
-						>
-							Close
-						</button>
+						<>
+							{canForceCancel && (
+								<button
+									onClick={() => setForceCancelDialogOpen(true)}
+									disabled={isBusy || fetchState !== "done"}
+									className="flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100 transition-colors disabled:opacity-50"
+								>
+									Cancel Event
+								</button>
+							)}
+							<button
+								onClick={handleClose}
+								className="rounded-lg border border-border-default px-3.5 py-2 text-xs font-semibold text-text-primary hover:bg-neutral-50 transition-colors"
+							>
+								Close
+							</button>
+						</>
 					)}
 				</DrawerFooter>
 			</Drawer>
@@ -789,6 +827,17 @@ export function EventReviewDrawer({ open, onClose, event, onAction }: EventRevie
 				confirmClassName="bg-red-600 hover:bg-red-700"
 				onClose={() => setRejectDialogOpen(false)}
 				onConfirm={handleRejectConfirm}
+			/>
+
+			<ReasonDialog
+				open={forceCancelDialogOpen}
+				title="Cancel Event"
+				description="Provide a reason for cancelling this event. Pending holds will be released, paid orders refunded, and the host notified."
+				placeholder="e.g. Event cancelled at organizer request or due to policy/safety concern."
+				confirmLabel="Cancel Event"
+				confirmClassName="bg-amber-600 hover:bg-amber-700"
+				onClose={() => setForceCancelDialogOpen(false)}
+				onConfirm={handleForceCancelConfirm}
 			/>
 		</>
 	)

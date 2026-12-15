@@ -219,3 +219,18 @@ export async function uploadAnnouncementAttachment(file: File): Promise<string> 
 	await uploadToStorage(uploadUrl, file)
 	return key
 }
+
+export async function uploadTicketedEventPoster(
+	file: File,
+	eventId?: string,
+	mediaType: "COVER" | "GALLERY" = "COVER",
+): Promise<string> {
+	const { uploadUrl, key } = await getPresignedUploadUrl({
+		context: "EVENT_MEDIA",
+		contentType: file.type as ImageContentType,
+		mediaType,
+		...(eventId ? { resourceId: eventId } : {}),
+	})
+	await uploadToStorage(uploadUrl, file)
+	return key
+}

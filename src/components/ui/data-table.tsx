@@ -24,6 +24,7 @@ export type DataTableProps<TData, TValue> = {
 	emptyState?: React.ReactNode
 	onRowClick?: (row: TData) => void
 	getRowClassName?: (row: TData) => string
+	footer?: React.ReactNode
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -36,6 +37,7 @@ export function DataTable<TData, TValue>({
 	emptyState,
 	onRowClick,
 	getRowClassName,
+	footer,
 }: DataTableProps<TData, TValue>) {
 	"use no memo"
 
@@ -139,6 +141,9 @@ export function DataTable<TData, TValue>({
 							))
 						)}
 					</tbody>
+					{footer && !isLoading && tableRows.length > 0 && (
+						<tfoot className="border-t-2 border-black bg-neutral-100">{footer}</tfoot>
+					)}
 				</table>
 			</div>
 		</div>
