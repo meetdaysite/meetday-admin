@@ -173,7 +173,12 @@ export type CommunityTierCapInput = {
 
 export async function addEventEligibility(
 	eventId: string,
-	payload: { hostProfileIds: string[]; maxTickets?: number | null; tierCaps?: CommunityTierCapInput[] },
+	payload: {
+		hostProfileIds: string[]
+		maxTickets?: number | null
+		tierCaps?: CommunityTierCapInput[]
+		customCodes?: Record<string, string>
+	},
 ): Promise<EventEligibility[]> {
 	const { data } = await apiClient.post<EventEligibility[]>(
 		`/admin/events/${eventId}/eligibility`,
@@ -185,7 +190,12 @@ export async function addEventEligibility(
 export async function updateEventEligibility(
 	eventId: string,
 	eligibilityId: string,
-	payload: { isActive?: boolean; maxTickets?: number | null; tierCaps?: CommunityTierCapInput[] },
+	payload: {
+		isActive?: boolean
+		maxTickets?: number | null
+		tierCaps?: CommunityTierCapInput[]
+		communityCode?: string
+	},
 ): Promise<EventEligibility> {
 	const { data } = await apiClient.patch<EventEligibility>(
 		`/admin/events/${eventId}/eligibility/${eligibilityId}`,

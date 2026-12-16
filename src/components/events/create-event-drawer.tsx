@@ -119,6 +119,7 @@ export function CreateEventDrawer({ open, onClose, onSuccess, event }: CreateEve
 	const uid = useId()
 	const fileInputRef = useRef<HTMLInputElement>(null)
 	const isEditMode = !!event
+	const eventHasSoldTickets = Boolean(event?.tickets?.some((t) => (t.soldCount ?? 0) > 0))
 	const [slugManuallyEdited, setSlugManuallyEdited] = useState(false)
 	const [posterKey, setPosterKey] = useState<string | null>(null)
 	const [posterPreviewUrl, setPosterPreviewUrl] = useState<string | null>(null)
@@ -272,6 +273,18 @@ export function CreateEventDrawer({ open, onClose, onSuccess, event }: CreateEve
 		if (!isEditMode && values.eventDate < todayStr) {
 			setError("eventDate", { message: "Start date cannot be in the past" })
 			return
+		}
+		if (isEditMode && event && eventHasSoldTickets) {
+			for (let idx = 0; idx < values.tickets.length; idx++) {
+				const t = values.tickets[idx]
+				const origTier = t.id ? event.tickets?.find((ot) => ot.id === t.id) : undefined
+				if (origTier && Number(t.totalCapacity) < origTier.totalCapacity) {
+					setError(`tickets.${idx}.totalCapacity`, {
+						message: `Cannot decrease below ${origTier.totalCapacity} after tickets are bought`,
+					})
+					return
+				}
+			}
 		}
 		try {
 			const payload = {
@@ -683,13 +696,30 @@ export function CreateEventDrawer({ open, onClose, onSuccess, event }: CreateEve
 											<span className="block text-[11px] font-medium text-text-tertiary">
 												Available *
 											</span>
-											<input
-												type="number"
-												min={1}
-												step={1}
-												className={inputCls(!!tierErr?.totalCapacity)}
-												{...register(`tickets.${index}.totalCapacity`, { valueAsNumber: true })}
-											/>
+											{(() => {
+												const origTier =
+													isEditMode && fields[index]?.id
+														? event?.tickets?.find((ot) => ot.id === fields[index]?.id)
+														: undefined
+												const minCapacity =
+													eventHasSoldTickets && origTier ? origTier.totalCapacity : 1
+												return (
+													<>
+														<input
+															type="number"
+															min={minCapacity}
+															step={1}
+															className={inputCls(!!tierErr?.totalCapacity)}
+															{...register(`tickets.${index}.totalCapacity`, { valueAsNumber: true })}
+														/>
+														{eventHasSoldTickets && origTier && !tierErr?.totalCapacity && (
+															<p className="text-[10px] text-text-tertiary">
+																Min {origTier.totalCapacity} (increase only)
+															</p>
+														)}
+													</>
+												)
+											})()}
 											{tierErr?.totalCapacity && (
 												<p className="text-[11px] text-red-500">
 													{tierErr.totalCapacity.message}

@@ -133,11 +133,15 @@ export function TicketedEventDrawer({
 	const [hostCityFilter, setHostCityFilter] = useState("")
 	const [hostStatusFilter, setHostStatusFilter] = useState("")
 	const [selectedHostIds, setSelectedHostIds] = useState<string[]>([])
+	const [customCodeInputs, setCustomCodeInputs] = useState<Record<string, string>>({})
 	const [tierCapInputs, setTierCapInputs] = useState<Record<string, string>>({})
 	const [manualCapTierIds, setManualCapTierIds] = useState<string[]>([])
 	const [adding, setAdding] = useState(false)
 
 	const [copiedId, setCopiedId] = useState<string | null>(null)
+	const [editingCodeId, setEditingCodeId] = useState<string | null>(null)
+	const [editingCodeValue, setEditingCodeValue] = useState("")
+	const [savingCodeId, setSavingCodeId] = useState<string | null>(null)
 	const [togglingId, setTogglingId] = useState<string | null>(null)
 	const [editCapsTarget, setEditCapsTarget] = useState<EventEligibility | null>(null)
 	const [editTierCapValues, setEditTierCapValues] = useState<Record<string, string>>({})
@@ -644,11 +648,16 @@ export function TicketedEventDrawer({
 		return errors
 	}, [detail?.tickets, tierCapInputs, allocatedByTicketId, selectedHostIds.length])
 
+	const eventHasSoldTickets =
+		(detail?.tickets ?? []).some((t) => (t.soldCount ?? 0) > 0) ||
+		eligibilityRows.some((r) => r.soldCount > 0)
+
 	const editCapValidation = useMemo(() => {
 		const errors: Record<string, string> = {}
 		if (!editCapsTarget) return errors
 		const currentMap = new Map((editCapsTarget.tierCaps ?? []).map((c) => [c.ticketId, c]))
 		for (const tier of detail?.tickets ?? []) {
+			const current = currentMap.get(tier.id)
 			const raw = (editTierCapValues[tier.id] ?? "").trim()
 			if (!raw) continue
 			const parsed = Number(raw)
@@ -656,11 +665,20 @@ export function TicketedEventDrawer({
 				errors[tier.id] = "Whole number >= 0 required"
 				continue
 			}
-			const current = currentMap.get(tier.id)
 			const sold = current?.soldCount ?? 0
 			if (parsed < sold) {
 				errors[tier.id] = `Below sold (${sold})`
 				continue
+			}
+			if (eventHasSoldTickets && current) {
+				if (current.maxTickets === null) {
+					errors[tier.id] = "Cannot limit Unlimited cap after sales"
+					continue
+				}
+				if (parsed < current.maxTickets) {
+					errors[tier.id] = `Increase only (min ${current.maxTickets})`
+					continue
+				}
 			}
 			const totalAllocatedAll = allocatedByTicketId.get(tier.id) ?? 0
 			const currentAllocated = current?.maxTickets ?? 0
@@ -670,7 +688,7 @@ export function TicketedEventDrawer({
 			}
 		}
 		return errors
-	}, [editCapsTarget, detail?.tickets, editTierCapValues, allocatedByTicketId])
+	}, [editCapsTarget, detail?.tickets, editTierCapValues, allocatedByTicketId, eventHasSoldTickets])
 
 	function toggleHostSelection(id: string) {
 		setSelectedHostIds((prev) =>
@@ -695,11 +713,25 @@ export function TicketedEventDrawer({
 			}
 		})
 
+		const customCodes: Record<string, string> = {}
+		for (const id of selectedHostIds) {
+			const trimmed = (customCodeInputs[id] ?? "").trim().toUpperCase()
+			if (!trimmed) continue
+			if (!/^[A-Z0-9_-]{3,32}$/.test(trimmed)) {
+				toast.error("Invalid community code", {
+					description: `"${trimmed}" must be 3–32 chars (A-Z, 0-9, -, _)`,
+				})
+				return
+			}
+			customCodes[id] = trimmed
+		}
+
 		setAdding(true)
 		try {
 			const added = await addEventEligibility(eventId, {
 				hostProfileIds: selectedHostIds,
 				...(tierCaps.length > 0 ? { tierCaps } : {}),
+				...(Object.keys(customCodes).length > 0 ? { customCodes } : {}),
 			})
 			toast.success(
 				added.length > 0
@@ -707,6 +739,7 @@ export function TicketedEventDrawer({
 					: "Selected communities were already eligible",
 			)
 			setSelectedHostIds([])
+			setCustomCodeInputs({})
 			setTierCapInputs({})
 			setManualCapTierIds([])
 			setHostSearch("")
@@ -792,6 +825,35 @@ export function TicketedEventDrawer({
 			toast.error("Failed to regenerate code", { description: getApiErrorMessage(err) })
 		} finally {
 			setRegenerating(false)
+		}
+	}
+
+	async function handleSaveCommunityCode(row: EventEligibility) {
+		if (!eventId) return
+		const normalized = editingCodeValue.trim().toUpperCase()
+		if (!/^[A-Z0-9_-]{3,32}$/.test(normalized)) {
+			toast.error("Invalid community code", {
+				description: "Code must be 3–32 characters using only A-Z, 0-9, -, or _.",
+			})
+			return
+		}
+		if (normalized === row.communityCode) {
+			setEditingCodeId(null)
+			return
+		}
+		setSavingCodeId(row.id)
+		try {
+			const updated = await updateEventEligibility(eventId, row.id, { communityCode: normalized })
+			toast.success("Community code updated", {
+				description: `${updated.communityName}: ${updated.communityCode}`,
+			})
+			setEditingCodeId(null)
+			await refetchEligibility()
+			queryClient.invalidateQueries({ queryKey: ["admin", "events", eventId] })
+		} catch (err) {
+			toast.error("Failed to update community code", { description: getApiErrorMessage(err) })
+		} finally {
+			setSavingCodeId(null)
 		}
 	}
 
@@ -1128,21 +1190,80 @@ export function TicketedEventDrawer({
 															</p>
 														</td>
 														<td className="px-3 py-2.5">
-															<div className="inline-flex items-center gap-1.5 rounded-md border border-border-default bg-neutral-50 px-2 py-1 font-mono font-semibold text-text-primary">
-																<span>{row.communityCode}</span>
-																<button
-																	type="button"
-																	onClick={() => copyText(row.id, row.communityCode, "Code")}
-																	className="text-text-tertiary hover:text-text-primary"
-																	title="Copy code"
-																>
-																	{copiedId === row.id ? (
-																		<Check size={12} className="text-green-600" />
-																	) : (
-																		<Copy size={12} />
-																	)}
-																</button>
-															</div>
+															{editingCodeId === row.id ? (
+																<div className="inline-flex items-center gap-1">
+																	<input
+																		type="text"
+																		autoFocus
+																		maxLength={32}
+																		disabled={savingCodeId === row.id}
+																		value={editingCodeValue}
+																		onChange={(e) =>
+																			setEditingCodeValue(
+																				e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ""),
+																			)
+																		}
+																		onKeyDown={(e) => {
+																			if (e.key === "Enter") {
+																				e.preventDefault()
+																				void handleSaveCommunityCode(row)
+																			} else if (e.key === "Escape") {
+																				setEditingCodeId(null)
+																			}
+																		}}
+																		className="w-32 rounded-md border border-border-focus bg-white px-2 py-1 font-mono text-xs font-semibold uppercase text-text-primary focus:outline-none"
+																	/>
+																	<button
+																		type="button"
+																		disabled={savingCodeId === row.id}
+																		onClick={() => void handleSaveCommunityCode(row)}
+																		className="rounded border border-green-300 bg-green-50 p-1 text-green-700 hover:bg-green-100 disabled:opacity-40"
+																		title="Save code"
+																	>
+																		{savingCodeId === row.id ? (
+																			<Loader2 size={12} className="animate-spin" />
+																		) : (
+																			<Check size={12} />
+																		)}
+																	</button>
+																	<button
+																		type="button"
+																		disabled={savingCodeId === row.id}
+																		onClick={() => setEditingCodeId(null)}
+																		className="rounded border border-border-default bg-white p-1 text-text-tertiary hover:text-text-primary disabled:opacity-40"
+																		title="Cancel"
+																	>
+																		<X size={12} />
+																	</button>
+																</div>
+															) : (
+																<div className="inline-flex items-center gap-1.5 rounded-md border border-border-default bg-neutral-50 px-2 py-1 font-mono font-semibold text-text-primary">
+																	<span>{row.communityCode}</span>
+																	<button
+																		type="button"
+																		onClick={() => copyText(row.id, row.communityCode, "Code")}
+																		className="text-text-tertiary hover:text-text-primary"
+																		title="Copy code"
+																	>
+																		{copiedId === row.id ? (
+																			<Check size={12} className="text-green-600" />
+																		) : (
+																			<Copy size={12} />
+																		)}
+																	</button>
+																	<button
+																		type="button"
+																		onClick={() => {
+																			setEditingCodeId(row.id)
+																			setEditingCodeValue(row.communityCode)
+																		}}
+																		className="text-text-tertiary hover:text-text-primary"
+																		title="Edit code manually"
+																	>
+																		<Pencil size={11} />
+																	</button>
+																</div>
+															)}
 														</td>
 														<td className="px-3 py-2.5">
 															<div className="flex flex-wrap items-center gap-1.5">
@@ -1682,6 +1803,46 @@ export function TicketedEventDrawer({
 							</div>
 						</div>
 
+						{selectedHostIds.length > 0 && (
+							<div className="mt-4 rounded-xl border border-border-subtle bg-neutral-50/70 p-3.5 space-y-2">
+								<div>
+									<p className="text-xs font-semibold text-text-primary">
+										Community Access Codes (optional)
+									</p>
+									<p className="text-[11px] text-text-tertiary">
+										Enter custom codes manually (3–32 chars: A-Z, 0-9, -, _) or leave blank to auto-generate.
+									</p>
+								</div>
+								<div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
+									{selectedHostIds.map((hostId) => {
+										const host = (hostsData?.hosts ?? []).find((h) => h.id === hostId)
+										const label = host?.communityName || host?.displayName || host?.user.email || hostId
+										return (
+											<div
+												key={hostId}
+												className="flex items-center justify-between gap-2 rounded-lg border border-border-subtle bg-white px-3 py-1.5"
+											>
+												<span className="text-xs font-medium text-text-primary truncate">{label}</span>
+												<input
+													type="text"
+													maxLength={32}
+													value={customCodeInputs[hostId] ?? ""}
+													onChange={(e) =>
+														setCustomCodeInputs((prev) => ({
+															...prev,
+															[hostId]: e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ""),
+														}))
+													}
+													placeholder="Auto-generate"
+													className="w-36 rounded-md border border-border-default bg-surface-canvas px-2 py-1 font-mono text-xs uppercase text-text-primary focus:border-border-focus focus:outline-none"
+												/>
+											</div>
+										)
+									})}
+								</div>
+							</div>
+						)}
+
 						{(detail?.tickets ?? []).length > 0 && (
 							<div className="mt-4 rounded-xl border border-border-subtle bg-neutral-50/70 p-3.5 space-y-2.5">
 								<div>
@@ -1794,7 +1955,10 @@ export function TicketedEventDrawer({
 									Edit Category Ticket Caps
 								</Dialog.Title>
 								<Dialog.Description className="mt-1 text-xs text-text-secondary">
-									{editCapsTarget?.communityName} ({editCapsTarget?.communityCode}) · Leave blank for unlimited or enter 0 to block a tier.
+									{editCapsTarget?.communityName} ({editCapsTarget?.communityCode}) ·{" "}
+									{eventHasSoldTickets
+										? "Tickets have already been sold, so caps can only be increased."
+										: "Leave blank for unlimited or enter 0 to block a tier."}
 								</Dialog.Description>
 							</div>
 							<button
@@ -1818,7 +1982,13 @@ export function TicketedEventDrawer({
 									0,
 									totalAllocatedAll - (existingCap?.maxTickets ?? 0),
 								)
-								const maxAllowable = Math.max(soldByCommunity, tier.totalCapacity - otherAllocated)
+								const minAllowable =
+									eventHasSoldTickets &&
+									existingCap &&
+									existingCap.maxTickets !== null
+										? Math.max(soldByCommunity, existingCap.maxTickets)
+										: soldByCommunity
+								const maxAllowable = Math.max(minAllowable, tier.totalCapacity - otherAllocated)
 								const err = editCapValidation[tier.id]
 
 								return (
@@ -1829,13 +1999,17 @@ export function TicketedEventDrawer({
 										<div>
 											<p className="text-xs font-semibold text-text-primary">{tier.name}</p>
 											<p className="text-[11px] text-text-tertiary">
-												Sold: {soldByCommunity} · Other communities: {otherAllocated} · Max available: {maxAllowable} / {tier.totalCapacity}
+												Sold: {soldByCommunity} · Other communities: {otherAllocated} ·{" "}
+												{eventHasSoldTickets && existingCap?.maxTickets !== null && existingCap?.maxTickets !== undefined
+													? `Min: ${minAllowable} · `
+													: ""}
+												Max available: {maxAllowable} / {tier.totalCapacity}
 											</p>
 										</div>
 										<div className="flex flex-col items-end gap-0.5">
 											<input
 												type="number"
-												min={soldByCommunity}
+												min={minAllowable}
 												step={1}
 												value={editTierCapValues[tier.id] ?? ""}
 												onChange={(e) =>
