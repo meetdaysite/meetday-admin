@@ -897,7 +897,7 @@ export function TicketedEventDrawer({
 										<img
 											src={coverMedia.url}
 											alt={`${detail?.title ?? "Event"} poster`}
-											className="aspect-[4/5] w-24 rounded-xl border border-border-default object-cover shrink-0 bg-neutral-100"
+											className="aspect-[2/1] w-48 sm:w-56 rounded-xl border border-border-default object-cover shrink-0 bg-neutral-100 self-start sm:self-center"
 										/>
 									)}
 									<div className="flex-1 grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-xl border border-border-subtle bg-neutral-50/60 p-3.5 text-xs">

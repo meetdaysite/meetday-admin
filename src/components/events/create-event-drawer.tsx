@@ -8,7 +8,7 @@ import axios from "axios"
 import { Loader2, Plus, Trash2, Link2, MapPin, Upload, Pencil, X } from "lucide-react"
 import { toast } from "sonner"
 import { Drawer, DrawerFooter } from "@/components/ui/drawer"
-import { PosterCropModal, type BannerOnlyCropResult, type PosterCropResult } from "@/components/events/poster-crop-modal"
+import { PosterCropModal, type PosterCropResult } from "@/components/events/poster-crop-modal"
 import { VenueAutocompleteInput } from "@/components/sponsorships/venue-autocomplete-input"
 import { createEvent, updateEvent } from "@/lib/api/events"
 import { uploadTicketedEventPoster } from "@/lib/api/storage"
@@ -118,15 +118,11 @@ function toOptionalNumber(val: unknown): number | undefined {
 export function CreateEventDrawer({ open, onClose, onSuccess, event }: CreateEventDrawerProps) {
 	const uid = useId()
 	const fileInputRef = useRef<HTMLInputElement>(null)
-	const bannerFileInputRef = useRef<HTMLInputElement>(null)
 	const isEditMode = !!event
 	const [slugManuallyEdited, setSlugManuallyEdited] = useState(false)
 	const [posterKey, setPosterKey] = useState<string | null>(null)
 	const [posterPreviewUrl, setPosterPreviewUrl] = useState<string | null>(null)
-	const [pdfBannerKey, setPdfBannerKey] = useState<string | null>(null)
-	const [bannerPreviewUrl, setBannerPreviewUrl] = useState<string | null>(null)
 	const [cropSourceFile, setCropSourceFile] = useState<File | null>(null)
-	const [bannerOnlyCropFile, setBannerOnlyCropFile] = useState<File | null>(null)
 	const [cropModalOpen, setCropModalOpen] = useState(false)
 	const [uploadingPoster, setUploadingPoster] = useState(false)
 
@@ -204,21 +200,15 @@ export function CreateEventDrawer({ open, onClose, onSuccess, event }: CreateEve
 			setSlugManuallyEdited(false)
 			setPosterKey(null)
 			setPosterPreviewUrl(null)
-			setPdfBannerKey(null)
-			setBannerPreviewUrl(null)
 			setCropSourceFile(null)
-			setBannerOnlyCropFile(null)
 			setCropModalOpen(false)
 			return
 		}
 		if (event) {
 			setSlugManuallyEdited(true)
 			const coverMedia = event.media?.find((m) => m.type === "COVER") ?? event.media?.[0]
-			const bannerMedia = event.media?.find((m) => m.type === "GALLERY")
 			setPosterKey(coverMedia?.key ?? null)
 			setPosterPreviewUrl(coverMedia?.url ?? null)
-			setPdfBannerKey(bannerMedia?.key ?? null)
-			setBannerPreviewUrl(bannerMedia?.url ?? null)
 			reset({
 				title: event.title ?? "",
 				description: event.description ?? "",
@@ -247,70 +237,31 @@ export function CreateEventDrawer({ open, onClose, onSuccess, event }: CreateEve
 		}
 	}, [open, event, reset])
 
-	function validateImageFile(file: File | undefined): File | null {
-		if (!file) return null
+	function handleSelectPosterFile(file: File | undefined) {
+		if (!file) return
 		if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
 			toast.error("Only JPEG, PNG, or WebP images are allowed")
-			return null
+			return
 		}
 		if (file.size > 10 * 1024 * 1024) {
 			toast.error("Image must be under 10 MB")
-			return null
+			return
 		}
-		return file
-	}
-
-	function handleSelectPosterFile(file: File | undefined) {
-		const valid = validateImageFile(file)
-		if (!valid) return
-		setBannerOnlyCropFile(null)
-		setCropSourceFile(valid)
-		setCropModalOpen(true)
-	}
-
-	function handleSelectBannerFile(file: File | undefined) {
-		const valid = validateImageFile(file)
-		if (!valid) return
-		setCropSourceFile(null)
-		setBannerOnlyCropFile(valid)
+		setCropSourceFile(file)
 		setCropModalOpen(true)
 	}
 
 	async function handleCropComplete(result: PosterCropResult) {
 		setCropModalOpen(false)
 		setCropSourceFile(null)
-		setBannerOnlyCropFile(null)
 		setUploadingPoster(true)
 		try {
-			const [nextPosterKey, nextBannerKey] = await Promise.all([
-				uploadTicketedEventPoster(result.posterFile, event?.id, "COVER"),
-				uploadTicketedEventPoster(result.bannerFile, event?.id, "GALLERY"),
-			])
+			const nextPosterKey = await uploadTicketedEventPoster(result.posterFile, event?.id, "COVER")
 			setPosterKey(nextPosterKey)
 			setPosterPreviewUrl(result.posterPreviewUrl)
-			setPdfBannerKey(nextBannerKey)
-			setBannerPreviewUrl(result.bannerPreviewUrl)
-			toast.success("4:5 poster and PDF banner uploaded")
+			toast.success("2:1 landscape poster uploaded")
 		} catch (err) {
 			URL.revokeObjectURL(result.posterPreviewUrl)
-			URL.revokeObjectURL(result.bannerPreviewUrl)
-			toast.error(getApiErrorMessage(err))
-		} finally {
-			setUploadingPoster(false)
-		}
-	}
-
-	async function handleBannerOnlyComplete(result: BannerOnlyCropResult) {
-		setCropModalOpen(false)
-		setBannerOnlyCropFile(null)
-		setUploadingPoster(true)
-		try {
-			const nextBannerKey = await uploadTicketedEventPoster(result.bannerFile, event?.id, "GALLERY")
-			setPdfBannerKey(nextBannerKey)
-			setBannerPreviewUrl(result.bannerPreviewUrl)
-			toast.success("Custom Ticket PDF banner uploaded")
-		} catch (err) {
-			URL.revokeObjectURL(result.bannerPreviewUrl)
 			toast.error(getApiErrorMessage(err))
 		} finally {
 			setUploadingPoster(false)
@@ -355,7 +306,7 @@ export function CreateEventDrawer({ open, onClose, onSuccess, event }: CreateEve
 				const updated = await updateEvent(event.id, {
 					...payload,
 					posterKey,
-					pdfBannerKey,
+					pdfBannerKey: null,
 				})
 				toast.success("Ticketed event updated", {
 					description: `${updated.title} saved.`,
@@ -369,7 +320,6 @@ export function CreateEventDrawer({ open, onClose, onSuccess, event }: CreateEve
 					latitude: payload.latitude ?? undefined,
 					longitude: payload.longitude ?? undefined,
 					...(posterKey ? { posterKey } : {}),
-					...(pdfBannerKey ? { pdfBannerKey } : {}),
 				})
 				toast.success("Ticketed event created", {
 					description: `${created.title} is now published.`,
@@ -446,14 +396,14 @@ export function CreateEventDrawer({ open, onClose, onSuccess, event }: CreateEve
 					{errors.slug && <p className="text-xs text-red-500">{errors.slug.message}</p>}
 				</div>
 
-				{/* Optional 4:5 Event Poster + PDF Banner Cropper */}
+				{/* Optional 2:1 Landscape Event Poster */}
 				<div className="space-y-2">
 					<div className="flex items-center justify-between">
 						<span className="text-xs font-medium text-text-primary">
-							Event Poster (4:5 · optional)
+							Event Poster (2:1 Landscape · optional)
 						</span>
 						<span className="text-[11px] text-text-tertiary">
-							Includes PDF banner slice selection
+							Used on event card &amp; ticket PDF
 						</span>
 					</div>
 					<input
@@ -466,23 +416,13 @@ export function CreateEventDrawer({ open, onClose, onSuccess, event }: CreateEve
 							e.target.value = ""
 						}}
 					/>
-					<input
-						ref={bannerFileInputRef}
-						type="file"
-						accept="image/jpeg,image/png,image/webp"
-						className="hidden"
-						onChange={(e) => {
-							handleSelectBannerFile(e.target.files?.[0])
-							e.target.value = ""
-						}}
-					/>
 					{posterPreviewUrl ? (
-						<div className="rounded-xl border border-border-default bg-neutral-50/70 p-3 flex flex-col sm:flex-row gap-4 items-start">
-							<div className="relative aspect-[4/5] w-28 shrink-0 overflow-hidden rounded-lg border border-border-default bg-black">
+						<div className="rounded-xl border border-border-default bg-neutral-50/70 p-3 flex flex-col sm:flex-row gap-4 items-start sm:items-center">
+							<div className="relative aspect-[2/1] w-full sm:w-56 shrink-0 overflow-hidden rounded-lg border border-border-default bg-black">
 								{/* eslint-disable-next-line @next/next/no-img-element */}
 								<img
 									src={posterPreviewUrl}
-									alt="4:5 event poster"
+									alt="2:1 landscape event poster"
 									className="h-full w-full object-cover"
 								/>
 								{uploadingPoster && (
@@ -492,25 +432,9 @@ export function CreateEventDrawer({ open, onClose, onSuccess, event }: CreateEve
 								)}
 							</div>
 							<div className="flex-1 min-w-0 space-y-2.5 w-full">
-								<div>
-									<p className="text-[11px] font-semibold text-text-secondary mb-1">
-										Ticket PDF Banner Selection (396:164)
-									</p>
-									{bannerPreviewUrl ? (
-										<div className="aspect-[396/164] w-full max-w-xs overflow-hidden rounded-lg border border-border-default bg-neutral-900">
-											{/* eslint-disable-next-line @next/next/no-img-element */}
-											<img
-												src={bannerPreviewUrl}
-												alt="Selected PDF banner"
-												className="h-full w-full object-cover"
-											/>
-										</div>
-									) : (
-										<p className="text-[11px] text-text-tertiary">
-											Using default center crop of the poster; replace poster to select a custom PDF banner slice.
-										</p>
-									)}
-								</div>
+								<p className="text-[11px] text-text-tertiary">
+									Standard 2:1 horizontal poster (1920 × 960). Displayed cleanly on the event page card and E-Ticket PDF.
+								</p>
 								<div className="flex flex-wrap items-center gap-2">
 									<button
 										type="button"
@@ -524,20 +448,9 @@ export function CreateEventDrawer({ open, onClose, onSuccess, event }: CreateEve
 									<button
 										type="button"
 										disabled={uploadingPoster}
-										onClick={() => bannerFileInputRef.current?.click()}
-										className="inline-flex items-center gap-1.5 rounded-lg border border-border-default bg-white px-2.5 py-1.5 text-xs font-medium text-text-primary hover:bg-neutral-50 disabled:opacity-40"
-									>
-										<Upload size={12} />
-										Upload New Banner
-									</button>
-									<button
-										type="button"
-										disabled={uploadingPoster}
 										onClick={() => {
 											setPosterKey(null)
 											setPosterPreviewUrl(null)
-											setPdfBannerKey(null)
-											setBannerPreviewUrl(null)
 										}}
 										className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-40"
 									>
@@ -565,10 +478,10 @@ export function CreateEventDrawer({ open, onClose, onSuccess, event }: CreateEve
 								<Upload size={20} className="text-text-tertiary" />
 							)}
 							<span className="text-xs font-semibold text-text-primary">
-								{uploadingPoster ? "Uploading cropped poster & banner…" : "Upload Event Poster (4:5)"}
+								{uploadingPoster ? "Uploading cropped poster…" : "Upload Event Poster (2:1 Landscape)"}
 							</span>
 							<span className="text-[11px] text-text-tertiary text-center">
-								Crop to 4:5 and select the Ticket PDF banner slice · JPEG, PNG, or WebP · max 10 MB
+								Standard 2:1 ticketing banner (1920 × 960) · JPEG, PNG, or WebP · max 10 MB
 							</span>
 						</button>
 					)}
@@ -844,14 +757,11 @@ export function CreateEventDrawer({ open, onClose, onSuccess, event }: CreateEve
 		<PosterCropModal
 			open={cropModalOpen}
 			sourceFile={cropSourceFile}
-			bannerOnlyFile={bannerOnlyCropFile}
 			onClose={() => {
 				setCropModalOpen(false)
 				setCropSourceFile(null)
-				setBannerOnlyCropFile(null)
 			}}
 			onComplete={(result) => void handleCropComplete(result)}
-			onBannerComplete={(result) => void handleBannerOnlyComplete(result)}
 		/>
 	</>
 	)
